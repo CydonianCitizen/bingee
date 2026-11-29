@@ -60,6 +60,30 @@ class RatingDaoTest {
     }
 
     @Test
+    fun ratingChangesAfterClockRollbackKeepLatestTimestamp() = runBlocking {
+        assertEquals(RatingWriteOutcome.SUCCESS, dao.setRating(MediaSource.TMDB, MediaType.MOVIE, "101", 7, first))
+        assertEquals(RatingWriteOutcome.SUCCESS, dao.setRating(MediaSource.TMDB, MediaType.MOVIE, "101", 8, second))
+
+        assertEquals(
+            RatingWriteOutcome.SUCCESS,
+            dao.setRating(MediaSource.TMDB, MediaType.MOVIE, "101", 9, first.minusSeconds(60))
+        )
+        val afterRollback = dao.observeRating(MediaSource.TMDB, MediaType.MOVIE, "101").first()!!
+        assertEquals(9, afterRollback.ratingValue)
+        assertEquals(first, afterRollback.ratedAt)
+        assertEquals(second, afterRollback.updatedAt)
+
+        assertEquals(
+            RatingWriteOutcome.SUCCESS,
+            dao.setRating(MediaSource.TMDB, MediaType.MOVIE, "101", 6, first.plusSeconds(60))
+        )
+        val betweenFirstAndLatestUpdate = dao.observeRating(MediaSource.TMDB, MediaType.MOVIE, "101").first()!!
+        assertEquals(6, betweenFirstAndLatestUpdate.ratingValue)
+        assertEquals(first, betweenFirstAndLatestUpdate.ratedAt)
+        assertEquals(second, betweenFirstAndLatestUpdate.updatedAt)
+    }
+
+    @Test
     fun movieAndTvRatingsAreProviderAwareAndSurviveLibraryRemoval() = runBlocking {
         dao.setRating(MediaSource.TMDB, MediaType.MOVIE, "101", 7, first)
         dao.setRating(MediaSource.TMDB, MediaType.SERIES, "202", 8, first)

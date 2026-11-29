@@ -85,7 +85,7 @@ internal abstract class RatingDao {
         if (existing == null) {
             insertRating(MediaRatingEntity(localMediaId, ratingValue, now, now))
         } else {
-            updateRating(existing.copy(ratingValue = ratingValue, updatedAt = now))
+            updateRating(existing.copy(ratingValue = ratingValue, updatedAt = maxOf(now, existing.updatedAt)))
         }
         return RatingWriteOutcome.SUCCESS
     }
