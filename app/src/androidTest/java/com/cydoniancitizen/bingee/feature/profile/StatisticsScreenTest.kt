@@ -19,10 +19,13 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.FontScale
 import androidx.compose.ui.test.ForcedSize
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertHeightIsEqualTo
@@ -50,6 +53,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -104,6 +108,125 @@ class StatisticsScreenTest {
 
     @Test
     fun rapidScopeChangesKeepOneSelectionInDarkTheme() = assertRapidScopeChanges(darkTheme = true)
+
+    @Test
+    fun scopeLabelsFitAndSelectionSurvivesNarrowLargeText() {
+        var forcedSize by mutableStateOf(DpSize(411.dp, 900.dp))
+        var fontScale by mutableStateOf(1f)
+        var selectedScope by mutableStateOf(StatisticsMediaScope.ALL)
+        val labels = mapOf(
+            StatisticsMediaScope.ALL to context.getString(R.string.statistics_filter_all),
+            StatisticsMediaScope.MOVIES to context.getString(R.string.statistics_filter_movies),
+            StatisticsMediaScope.SERIES to context.getString(R.string.statistics_filter_series)
+        )
+
+        composeRule.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(forcedSize)) {
+                DeviceConfigurationOverride(DeviceConfigurationOverride.FontScale(fontScale)) {
+                    BingeeTheme {
+                        Surface {
+                            StatisticsContent(
+                                tasteStatistics = TasteStatistics(scope = selectedScope),
+                                onScopeChanged = { selectedScope = it }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        fun assertScopeLabelsFit() {
+            labels.values.forEach { label ->
+                val layouts = mutableListOf<TextLayoutResult>()
+                val labelNode = composeRule.onNodeWithText(label, useUnmergedTree = true)
+                labelNode.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+                val layout = layouts.single()
+                val visibleTextEnd = layout.getLineEnd(layout.lineCount - 1, visibleEnd = true)
+                val lineWidth = (0 until layout.lineCount).maxOf { layout.getLineRight(it) - layout.getLineLeft(it) }
+                assertTrue(
+                    "$label must fit fully on one line: size=${layout.size}, lines=${layout.lineCount}, " +
+                        "visibleEnd=$visibleTextEnd, lineWidth=$lineWidth, overflow=${layout.hasVisualOverflow}",
+                    layout.lineCount == 1 && visibleTextEnd == label.length &&
+                        !layout.didOverflowHeight && lineWidth <= layout.size.width + 1f
+                )
+
+                val textBounds = labelNode.getUnclippedBoundsInRoot()
+                val controlBounds = composeRule.onNode(scopeSelector(label)).getUnclippedBoundsInRoot()
+                assertTrue(
+                    "$label must remain inside its control: text=$textBounds control=$controlBounds",
+                    textBounds.left >= controlBounds.left && textBounds.right <= controlBounds.right
+                )
+            }
+        }
+
+        fun assertRadioSemantics() {
+            val radioRole = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton)
+            composeRule.onAllNodes(radioRole).assertCountEquals(3)
+            composeRule.onAllNodes(radioRole and isSelected()).assertCountEquals(1)
+        }
+
+        fun assertTapTargets() {
+            labels.values.forEach { label ->
+                val node = composeRule.onNode(scopeSelector(label)).fetchSemanticsNode()
+                val touchBounds = node.touchBoundsInRoot
+                val minimumSize = with(node.layoutInfo.density) { 48.dp.toPx() }
+                assertTrue(
+                    "$label touch target is ${touchBounds.width} × ${touchBounds.height} px at ${node.layoutInfo.density}",
+                    touchBounds.width >= minimumSize && touchBounds.height >= minimumSize
+                )
+            }
+        }
+
+        fun assertEqualSegmentWidths() {
+            val widths = labels.values.map { label ->
+                composeRule.onNode(scopeSelector(label)).getUnclippedBoundsInRoot().let { it.right - it.left }
+            }
+            assertTrue(
+                "The regular segmented selector should keep equal widths: $widths",
+                widths.maxOf { it.value } - widths.minOf { it.value } < 2f
+            )
+        }
+
+        assertScopeLabelsFit()
+        assertRadioSemantics()
+        assertEqualSegmentWidths()
+        composeRule.onNode(scopeSelector(labels.getValue(StatisticsMediaScope.MOVIES)))
+            .performClick()
+            .assertIsSelected()
+
+        listOf(
+            DpSize(320.dp, 900.dp) to 1.5f,
+            DpSize(360.dp, 900.dp) to 1.5f,
+            DpSize(320.dp, 900.dp) to 2f,
+            DpSize(360.dp, 900.dp) to 2f
+        ).forEach { (size, scale) ->
+            composeRule.runOnIdle {
+                forcedSize = size
+                fontScale = scale
+            }
+            composeRule.waitForIdle()
+            composeRule.onNode(scopeSelector(labels.getValue(StatisticsMediaScope.MOVIES))).assertIsSelected()
+            assertScopeLabelsFit()
+            assertRadioSemantics()
+            assertTapTargets()
+        }
+
+        composeRule.onNode(scopeSelector(labels.getValue(StatisticsMediaScope.SERIES)))
+            .performClick()
+            .assertIsSelected()
+        composeRule.runOnIdle { assertEquals(StatisticsMediaScope.SERIES, selectedScope) }
+
+        composeRule.runOnIdle {
+            forcedSize = DpSize(411.dp, 900.dp)
+            fontScale = 1f
+        }
+        composeRule.waitForIdle()
+        composeRule.onNode(scopeSelector(labels.getValue(StatisticsMediaScope.SERIES))).assertIsSelected()
+        assertScopeLabelsFit()
+        assertEqualSegmentWidths()
+        assertRadioSemantics()
+        assertTapTargets()
+    }
 
     private fun assertRapidScopeChanges(darkTheme: Boolean) {
         val changes = mutableListOf<StatisticsMediaScope>()

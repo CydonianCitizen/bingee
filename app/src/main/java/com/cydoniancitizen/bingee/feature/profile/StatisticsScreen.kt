@@ -13,10 +13,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -69,6 +73,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
@@ -1009,7 +1014,7 @@ private fun viewingMovieColor(): Color = if (MaterialTheme.colorScheme.backgroun
     BingeeChartColors.viewingMovieLight
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 private fun StatisticsScopeSelector(
     selectedScope: StatisticsMediaScope,
@@ -1017,51 +1022,86 @@ private fun StatisticsScopeSelector(
     modifier: Modifier = Modifier
 ) {
     val scopes = StatisticsMediaScope.entries
-    // Solid Material state layers avoid first-touch platform ripple shader stalls on some renderers.
-    CompositionLocalProvider(LocalRippleConfiguration provides null) {
-        SingleChoiceSegmentedButtonRow(modifier = modifier.fillMaxWidth()) {
-            scopes.forEachIndexed { index, scope ->
-                val interactionSource = remember(scope) { MutableInteractionSource() }
-                val pressed by interactionSource.collectIsPressedAsState()
-                val focused by interactionSource.collectIsFocusedAsState()
-                val hovered by interactionSource.collectIsHoveredAsState()
-                val selected = selectedScope == scope
-                val colors = SegmentedButtonDefaults.colors()
-                val baseColor = if (selected) colors.activeContainerColor else colors.inactiveContainerColor
-                val contentColor = if (selected) colors.activeContentColor else colors.inactiveContentColor
-                // Material 3 press/focus and hover state-layer opacities.
-                val stateAlpha = when {
-                    pressed || focused -> 0.1f
-                    hovered -> 0.08f
-                    else -> 0f
+    val labels = listOf(
+        stringResource(R.string.statistics_filter_all),
+        stringResource(R.string.statistics_filter_movies),
+        stringResource(R.string.statistics_filter_series)
+    )
+    val textMeasurer = rememberTextMeasurer()
+    val labelStyle = MaterialTheme.typography.labelLarge
+    val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
+    val requiredRowWidthPx = remember(labels, labelStyle, density, layoutDirection, textMeasurer) {
+        val widestLabelPx = labels.maxOf { label ->
+            textMeasurer.measure(text = AnnotatedString(label), style = labelStyle).size.width
+        }
+        with(density) {
+            val horizontalPaddingPx =
+                SegmentedButtonDefaults.ContentPadding.calculateStartPadding(layoutDirection).roundToPx() +
+                    SegmentedButtonDefaults.ContentPadding.calculateEndPadding(layoutDirection).roundToPx()
+            val segmentContentWidthPx = widestLabelPx + horizontalPaddingPx +
+                SegmentedButtonDefaults.IconSize.roundToPx() + 8.dp.roundToPx()
+            val overlapBetweenSegmentsPx = (-SegmentedButtonDefaults.BorderWidth).roundToPx()
+            segmentContentWidthPx * scopes.size + overlapBetweenSegmentsPx * (scopes.size - 1)
+        }
+    }
+
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val useCompactLayout = constraints.maxWidth < requiredRowWidthPx
+        if (useCompactLayout) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth().selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(BingeeDimensions.elementSpacing),
+                verticalArrangement = Arrangement.spacedBy(BingeeDimensions.elementSpacing)
+            ) {
+                scopes.forEachIndexed { index, scope ->
+                    val selected = selectedScope == scope
+                    FilterChip(
+                        selected = selected,
+                        onClick = { onScopeChanged(scope) },
+                        label = { Text(labels[index]) },
+                        modifier = Modifier.semantics { role = Role.RadioButton }
+                    )
                 }
-                val containerColor by animateColorAsState(
-                    targetValue = contentColor.copy(alpha = stateAlpha).compositeOver(baseColor),
-                    label = "Statistics filter state"
-                )
-                SegmentedButton(
-                    selected = selected,
-                    onClick = { onScopeChanged(scope) },
-                    shape = SegmentedButtonDefaults.itemShape(index, scopes.size),
-                    interactionSource = interactionSource,
-                    // Avoid the default icon transition's first-use shader compilation.
-                    icon = { if (selected) SegmentedButtonDefaults.ActiveIcon() },
-                    colors = colors.copy(
-                        activeContainerColor = containerColor,
-                        inactiveContainerColor = containerColor
-                    ),
-                    label = {
-                        Text(
-                            text = stringResource(
-                                when (scope) {
-                                    StatisticsMediaScope.ALL -> R.string.statistics_filter_all
-                                    StatisticsMediaScope.MOVIES -> R.string.statistics_filter_movies
-                                    StatisticsMediaScope.SERIES -> R.string.statistics_filter_series
-                                }
-                            )
+            }
+        } else {
+            // Solid Material state layers avoid first-touch platform ripple shader stalls on some renderers.
+            CompositionLocalProvider(LocalRippleConfiguration provides null) {
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    scopes.forEachIndexed { index, scope ->
+                        val interactionSource = remember(scope) { MutableInteractionSource() }
+                        val pressed by interactionSource.collectIsPressedAsState()
+                        val focused by interactionSource.collectIsFocusedAsState()
+                        val hovered by interactionSource.collectIsHoveredAsState()
+                        val selected = selectedScope == scope
+                        val colors = SegmentedButtonDefaults.colors()
+                        val baseColor = if (selected) colors.activeContainerColor else colors.inactiveContainerColor
+                        val contentColor = if (selected) colors.activeContentColor else colors.inactiveContentColor
+                        // Material 3 press/focus and hover state-layer opacities.
+                        val stateAlpha = when {
+                            pressed || focused -> 0.1f
+                            hovered -> 0.08f
+                            else -> 0f
+                        }
+                        val containerColor by animateColorAsState(
+                            targetValue = contentColor.copy(alpha = stateAlpha).compositeOver(baseColor),
+                            label = "Statistics filter state"
+                        )
+                        SegmentedButton(
+                            selected = selected,
+                            onClick = { onScopeChanged(scope) },
+                            shape = SegmentedButtonDefaults.itemShape(index, scopes.size),
+                            interactionSource = interactionSource,
+                            // Avoid the default icon transition's first-use shader compilation.
+                            icon = { if (selected) SegmentedButtonDefaults.ActiveIcon() },
+                            colors = colors.copy(
+                                activeContainerColor = containerColor,
+                                inactiveContainerColor = containerColor
+                            ),
+                            label = { Text(labels[index]) }
                         )
                     }
-                )
+                }
             }
         }
     }
