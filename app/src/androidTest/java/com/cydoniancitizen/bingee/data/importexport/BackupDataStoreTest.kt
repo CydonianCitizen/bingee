@@ -44,6 +44,7 @@ import com.cydoniancitizen.bingee.data.settings.bingeePreferences
 import com.cydoniancitizen.bingee.domain.model.calculateWatchedStatistics
 import com.cydoniancitizen.bingee.feature.history.HistoryViewModel
 import com.cydoniancitizen.bingee.testutil.TestCalendarDateSource
+import com.google.gson.JsonParser
 import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
@@ -191,6 +192,245 @@ class BackupDataStoreTest {
         assertEquals(secondSnapshot.refs.size, repeated.refs.size)
         assertEquals(secondSnapshot.memberships.size, repeated.memberships.size)
         assertEquals(secondSnapshot.episodeProgress.size, repeated.episodeProgress.size)
+    }
+
+    @Test
+    fun restoredLegacyTmdbIdResolvesThroughOfflineDetailsAndKeepsPersonalData() = runBlocking {
+        val canonical = portableMovieDocument()
+        val payload = JsonParser.parseString(BackupJsonCodec.encode(canonical).toString(Charsets.UTF_8)).asJsonObject
+        val data = payload.getAsJsonObject("data")
+        data.getAsJsonArray("media")[0].asJsonObject.getAsJsonObject("primaryRef")
+            .addProperty("externalId", "0101")
+        data.getAsJsonArray("library")[0].asJsonObject.getAsJsonObject("mediaRef")
+            .addProperty("externalId", "0101")
+        data.getAsJsonArray("movieProgress")[0].asJsonObject.getAsJsonObject("mediaRef")
+            .addProperty("externalId", "0101")
+        data.getAsJsonArray("ratings")[0].asJsonObject.getAsJsonObject("mediaRef")
+            .addProperty("externalId", "0101")
+
+        val decoded = BackupJsonCodec.parse(payload.toString().toByteArray(Charsets.UTF_8))
+        assertTrue(decoded is BackupParseResult.Success)
+        val validation = validate((decoded as BackupParseResult.Success).document)
+        assertTrue("Legacy TMDB references should restore", validation is BackupValidationResult.Success)
+        val plan = (validation as BackupValidationResult.Success).plan
+        assertEquals("101", plan.document.data.media.single().primaryRef.externalId)
+
+        store.restore(plan)
+
+        // This is the same Room lookup used by DefaultMediaDetailsRepository; it has no network path.
+        val offlineDetailsRow = database.detailsDao()
+            .observeCachedDetails(MediaSource.TMDB, MediaType.MOVIE, "101")
+            .first()
+        assertEquals("Offline movie", offlineDetailsRow?.media?.title)
+        assertEquals(LocalDate.of(2020, 5, 4), offlineDetailsRow?.media?.releaseDate)
+        val restored = store.readPortableData()
+        assertEquals("101", restored.library.single().mediaRef.externalId)
+        assertEquals(LocalDate.of(2026, 8, 3), restored.movieProgress.single().watchedDate)
+        assertEquals(8, restored.ratings.single().rating)
+    }
+
+    @Test
+    fun legacyTmdbExportCanonicalizesWithoutChangingRoomRows() = runBlocking {
+        store.readPortableData() // Complete the portable preference bridge before comparing snapshots.
+        val dao = database.portableSnapshotDao()
+        val mediaIds = listOf(
+            "0201" to MediaType.MOVIE,
+            "101" to MediaType.MOVIE,
+            "0101" to MediaType.SERIES,
+            "0201" to MediaType.SERIES
+        ).associateWith { (externalId, mediaType) ->
+            dao.insertMedia(
+                MediaEntity(
+                    mediaType = mediaType,
+                    title = "Legacy Room ${mediaType.name} $externalId",
+                    originalTitle = null,
+                    overview = null,
+                    posterUrl = null,
+                    releaseDate = LocalDate.of(2020, 5, 4),
+                    createdAt = exportedAt,
+                    metadataUpdatedAt = exportedAt,
+                    isFavorite = false
+                )
+            )
+        }
+        mediaIds.forEach { (identity, mediaId) ->
+            val (externalId, mediaType) = identity
+            dao.insertExternalRef(ExternalRefEntity(mediaId, MediaSource.TMDB, mediaType, externalId))
+            dao.insertMembership(LibraryMembershipEntity(mediaId, exportedAt))
+            if (mediaType == MediaType.MOVIE) {
+                dao.insertMovieProgress(MovieWatchProgressEntity(mediaId, exportedAt, LocalDate.of(2026, 8, 3)))
+            } else {
+                dao.insertSeriesProgress(
+                    SeriesWatchProgressEntity(mediaId, watchedDate = LocalDate.of(2026, 8, 3), completedAt = exportedAt)
+                )
+            }
+            dao.insertRating(MediaRatingEntity(mediaId, 8, exportedAt, exportedAt))
+        }
+        listOf(
+            "0101" to "0301",
+            "0201" to "201"
+        ).forEach { (seriesExternalId, seasonExternalId) ->
+            val localSeriesId = mediaIds.getValue(seriesExternalId to MediaType.SERIES)
+            val seasonId = dao.insertSeason(
+                SeasonEntity(
+                    localMediaId = localSeriesId,
+                    source = MediaSource.TMDB,
+                    externalId = seasonExternalId,
+                    seasonNumber = 0,
+                    name = "Specials",
+                    overview = null,
+                    posterUrl = null,
+                    airDate = null,
+                    episodeCount = 1,
+                    metadataUpdatedAt = exportedAt,
+                    episodesFetchedAt = exportedAt
+                )
+            )
+            val episodeExternalId = if (seriesExternalId == "0101") "0401" else "301"
+            val episodeId = dao.insertEpisode(
+                EpisodeEntity(
+                    localSeasonId = seasonId,
+                    source = MediaSource.TMDB,
+                    externalId = episodeExternalId,
+                    episodeNumber = 1,
+                    title = "Special episode",
+                    overview = null,
+                    airDate = null,
+                    runtimeMinutes = 40,
+                    stillUrl = null,
+                    metadataUpdatedAt = exportedAt
+                )
+            )
+            dao.insertEpisodeProgress(EpisodeWatchProgressEntity(episodeId, exportedAt))
+        }
+        val before = dao.readSnapshot()
+
+        val bytes = store.createPortableBackup(exportedAt)
+        val payload = JsonParser.parseString(bytes.toString(Charsets.UTF_8)).asJsonObject
+        val data = payload.getAsJsonObject("data")
+        val expectedCanonicalOrder = listOf("101", "101", "201", "201")
+        val expectedTypeOrder = listOf("MOVIE", "SERIES", "MOVIE", "SERIES")
+        assertEquals(
+            expectedCanonicalOrder,
+            data.getAsJsonArray("media").map {
+                it.asJsonObject.getAsJsonObject("primaryRef")["externalId"].asString
+            }
+        )
+        assertEquals(
+            expectedTypeOrder,
+            data.getAsJsonArray("media").map { it.asJsonObject["mediaType"].asString }
+        )
+        assertEquals(
+            expectedCanonicalOrder,
+            data.getAsJsonArray("media").map {
+                it.asJsonObject.getAsJsonArray("externalRefs")[0].asJsonObject["externalId"].asString
+            }
+        )
+        assertEquals(
+            expectedCanonicalOrder,
+            data.getAsJsonArray("library").map {
+                it.asJsonObject.getAsJsonObject("mediaRef")["externalId"].asString
+            }
+        )
+        assertEquals(
+            expectedTypeOrder,
+            data.getAsJsonArray("library").map { it.asJsonObject["mediaType"].asString }
+        )
+        assertEquals(
+            listOf("101", "201"),
+            data.getAsJsonArray("movieProgress").map {
+                it.asJsonObject.getAsJsonObject("mediaRef")["externalId"].asString
+            }
+        )
+        assertEquals(
+            expectedCanonicalOrder,
+            data.getAsJsonArray("ratings").map {
+                it.asJsonObject.getAsJsonObject("mediaRef")["externalId"].asString
+            }
+        )
+        assertEquals(
+            expectedTypeOrder,
+            data.getAsJsonArray("ratings").map { it.asJsonObject["mediaType"].asString }
+        )
+        assertEquals(
+            listOf("101", "201"),
+            data.getAsJsonArray("seriesProgress").map {
+                it.asJsonObject.getAsJsonObject("mediaRef")["externalId"].asString
+            }
+        )
+        assertEquals(
+            listOf("101", "201"),
+            data.getAsJsonArray("seasons").map {
+                it.asJsonObject.getAsJsonObject("mediaRef")["externalId"].asString
+            }
+        )
+        assertEquals(
+            listOf("301", "201"),
+            data.getAsJsonArray("seasons").map {
+                it.asJsonObject.getAsJsonObject("externalRef")["externalId"].asString
+            }
+        )
+        assertEquals(
+            listOf("201", "301"),
+            data.getAsJsonArray("episodes").map {
+                it.asJsonObject.getAsJsonObject("seasonRef")["externalId"].asString
+            }
+        )
+        assertEquals(
+            listOf("301", "401"),
+            data.getAsJsonArray("episodes").map {
+                it.asJsonObject.getAsJsonObject("externalRef")["externalId"].asString
+            }
+        )
+        assertEquals(
+            listOf("301", "401"),
+            data.getAsJsonArray("episodeProgress").map {
+                it.asJsonObject.getAsJsonObject("episodeRef")["externalId"].asString
+            }
+        )
+        val parsed = BackupJsonCodec.parse(bytes) as BackupParseResult.Success
+        val validation = validate(parsed.document)
+        assertTrue(validation is BackupValidationResult.Success)
+        val exported = (validation as BackupValidationResult.Success).plan.document.data
+        assertEquals(listOf("101", "201"), exported.movieProgress.map { it.mediaRef.externalId })
+        assertEquals(expectedCanonicalOrder, exported.ratings.map { it.mediaRef.externalId })
+        assertEquals(expectedTypeOrder, exported.ratings.map { it.mediaType?.name })
+        assertEquals(listOf("301", "401"), exported.episodeProgress.map { it.episodeRef.externalId })
+
+        val after = dao.readSnapshot()
+        assertEquals(before, after)
+        assertEquals(setOf("0101", "0201", "101"), after.refs.map { it.externalId }.toSet())
+    }
+
+    @Test
+    fun legacyTmdbCollisionIsRejectedBeforeRestoreWritesAnything() = runBlocking {
+        store.restore(roundTripPlan())
+        val before = database.portableSnapshotDao().readSnapshot()
+        val beforeLibraryCount = store.currentLibraryCount()
+
+        val payload = JsonParser.parseString(
+            BackupJsonCodec.encode(portableMovieDocument()).toString(Charsets.UTF_8)
+        ).asJsonObject
+        val media = payload.getAsJsonObject("data").getAsJsonArray("media")
+        val first = media[0].asJsonObject
+        val second = first.deepCopy()
+        first.getAsJsonObject("primaryRef").addProperty("externalId", "0101")
+        first.getAsJsonArray("externalRefs")[0].asJsonObject.addProperty("externalId", "0101")
+        second.getAsJsonObject("primaryRef").addProperty("externalId", "101")
+        second.getAsJsonArray("externalRefs")[0].asJsonObject.addProperty("externalId", "101")
+        second.addProperty("title", "Conflicting movie")
+        media.add(second)
+
+        val decoded = BackupJsonCodec.parse(payload.toString().toByteArray(Charsets.UTF_8))
+        assertTrue(decoded is BackupParseResult.Success)
+        val validation = validate((decoded as BackupParseResult.Success).document)
+        assertTrue(validation is BackupValidationResult.Failure)
+        assertEquals(
+            BackupFailureKind.CONFLICTING_REFERENCE,
+            (validation as BackupValidationResult.Failure).failure.kind
+        )
+        assertEquals(before, database.portableSnapshotDao().readSnapshot())
+        assertEquals(beforeLibraryCount, store.currentLibraryCount())
     }
 
     @Test
@@ -845,6 +1085,37 @@ class BackupDataStoreTest {
         (BackupJsonCodec.parse(bytes) as BackupParseResult.Success).document
 
     private class InjectedRestoreFailure(stage: RestoreStage) : RuntimeException(stage.name)
+
+    private fun portableMovieDocument(): BackupDocument {
+        val ref = BackupRef(MediaSource.TMDB, "101")
+        val watchedDate = LocalDate.of(2026, 8, 3)
+        return BackupDocument(
+            BACKUP_FORMAT_ID,
+            BACKUP_SCHEMA_VERSION,
+            exportedAt,
+            BackupData(
+                media = listOf(
+                    BackupMedia(
+                        ref,
+                        listOf(ref),
+                        MediaType.MOVIE,
+                        "Offline movie",
+                        null,
+                        null,
+                        null,
+                        LocalDate.of(2020, 5, 4)
+                    )
+                ),
+                seasons = emptyList(),
+                episodes = emptyList(),
+                library = listOf(BackupLibraryEntry(ref, exportedAt, MediaType.MOVIE)),
+                movieProgress = listOf(BackupMovieProgress(ref, exportedAt, watchedDate)),
+                episodeProgress = emptyList(),
+                ratings = listOf(BackupRating(ref, 8, exportedAt, exportedAt, MediaType.MOVIE)),
+                preferences = BackupPreferences(3, true, false, true)
+            )
+        )
+    }
 
     private fun roundTripPlan(): ValidatedBackupPlan {
         val movie = BackupRef(MediaSource.TMDB, "550")

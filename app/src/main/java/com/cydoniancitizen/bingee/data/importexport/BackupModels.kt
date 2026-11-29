@@ -134,6 +134,124 @@ internal data class BackupDocument(
     val data: BackupData
 )
 
+/** Returns the numeric TMDB identity in canonical decimal form, or null when it is not restorable. */
+internal fun BackupRef.canonicalTmdbIdOrNull(): String? {
+    if (source != MediaSource.TMDB || externalId.length !in 1..BackupLimits.MAX_STRING) return null
+    if (externalId.any { it !in '0'..'9' }) return null
+    val numericId = externalId.toLongOrNull()?.takeIf { it > 0 } ?: return null
+    return if (externalId[0] == '0') numericId.toString() else externalId
+}
+
+/** Canonicalizes TMDB references while preserving every non-reference field and unchanged instance. */
+internal fun BackupDocument.withCanonicalTmdbRefs(): BackupDocument {
+    val canonicalData = data.withCanonicalTmdbRefs()
+    return if (canonicalData === data) this else copy(data = canonicalData)
+}
+
+private fun BackupData.withCanonicalTmdbRefs(): BackupData {
+    val canonicalMedia = media.mapIfChanged(BackupMedia::withCanonicalTmdbRefs)
+    val canonicalSeasons = seasons.mapIfChanged(BackupSeason::withCanonicalTmdbRefs)
+    val canonicalEpisodes = episodes.mapIfChanged(BackupEpisode::withCanonicalTmdbRefs)
+    val canonicalLibrary = library.mapIfChanged { it.copyRef(it.mediaRef.canonicalTmdbRef()) }
+    val canonicalMovieProgress = movieProgress.mapIfChanged { it.copyRef(it.mediaRef.canonicalTmdbRef()) }
+    val canonicalSeriesProgress = seriesProgress.mapIfChanged { it.copyRef(it.mediaRef.canonicalTmdbRef()) }
+    val canonicalAbandonedSeries = abandonedSeries.mapIfChanged { it.copyRef(it.mediaRef.canonicalTmdbRef()) }
+    val canonicalEpisodeProgress = episodeProgress.mapIfChanged { it.copyRef(it.episodeRef.canonicalTmdbRef()) }
+    val canonicalRatings = ratings.mapIfChanged { it.copyRef(it.mediaRef.canonicalTmdbRef()) }
+    return if (
+        canonicalMedia === media && canonicalSeasons === seasons && canonicalEpisodes === episodes &&
+        canonicalLibrary === library && canonicalMovieProgress === movieProgress &&
+        canonicalSeriesProgress === seriesProgress && canonicalAbandonedSeries === abandonedSeries &&
+        canonicalEpisodeProgress === episodeProgress && canonicalRatings === ratings
+    ) {
+        this
+    } else {
+        copy(
+            media = canonicalMedia,
+            seasons = canonicalSeasons,
+            episodes = canonicalEpisodes,
+            library = canonicalLibrary,
+            movieProgress = canonicalMovieProgress,
+            seriesProgress = canonicalSeriesProgress,
+            abandonedSeries = canonicalAbandonedSeries,
+            episodeProgress = canonicalEpisodeProgress,
+            ratings = canonicalRatings
+        )
+    }
+}
+
+private fun BackupRef.canonicalTmdbRef(): BackupRef {
+    if (externalId.firstOrNull() != '0') return this
+    val canonicalId = canonicalTmdbIdOrNull() ?: return this
+    return if (canonicalId == externalId) this else copy(externalId = canonicalId)
+}
+
+private fun BackupMedia.withCanonicalTmdbRefs(): BackupMedia {
+    val canonicalPrimary = primaryRef.canonicalTmdbRef()
+    val canonicalExternalRefs = externalRefs.mapIfChanged(BackupRef::canonicalTmdbRef)
+    return if (canonicalPrimary === primaryRef && canonicalExternalRefs === externalRefs) {
+        this
+    } else {
+        copy(primaryRef = canonicalPrimary, externalRefs = canonicalExternalRefs)
+    }
+}
+
+private fun BackupSeason.withCanonicalTmdbRefs(): BackupSeason {
+    val canonicalMedia = mediaRef.canonicalTmdbRef()
+    val canonicalExternal = externalRef.canonicalTmdbRef()
+    return if (canonicalMedia === mediaRef && canonicalExternal === externalRef) {
+        this
+    } else {
+        copy(mediaRef = canonicalMedia, externalRef = canonicalExternal)
+    }
+}
+
+private fun BackupEpisode.withCanonicalTmdbRefs(): BackupEpisode {
+    val canonicalSeason = seasonRef.canonicalTmdbRef()
+    val canonicalExternal = externalRef.canonicalTmdbRef()
+    return if (canonicalSeason === seasonRef && canonicalExternal === externalRef) {
+        this
+    } else {
+        copy(seasonRef = canonicalSeason, externalRef = canonicalExternal)
+    }
+}
+
+private fun BackupLibraryEntry.copyRef(ref: BackupRef): BackupLibraryEntry =
+    if (ref === mediaRef) this else copy(mediaRef = ref)
+
+private fun BackupMovieProgress.copyRef(ref: BackupRef): BackupMovieProgress =
+    if (ref === mediaRef) this else copy(mediaRef = ref)
+
+private fun BackupSeriesProgress.copyRef(ref: BackupRef): BackupSeriesProgress =
+    if (ref === mediaRef) this else copy(mediaRef = ref)
+
+private fun BackupAbandonedSeries.copyRef(ref: BackupRef): BackupAbandonedSeries =
+    if (ref === mediaRef) this else copy(mediaRef = ref)
+
+private fun BackupEpisodeProgress.copyRef(ref: BackupRef): BackupEpisodeProgress =
+    if (ref === episodeRef) this else copy(episodeRef = ref)
+
+private fun BackupRating.copyRef(ref: BackupRef): BackupRating = if (ref === mediaRef) this else copy(mediaRef = ref)
+
+private inline fun <T : Any> List<T>.mapIfChanged(transform: (T) -> T): List<T> {
+    var mapped: MutableList<T>? = null
+    for (index in indices) {
+        val current = this[index]
+        val transformed = transform(current)
+        if (mapped == null) {
+            if (transformed !== current) {
+                mapped = ArrayList<T>(size).apply {
+                    addAll(this@mapIfChanged.subList(0, index))
+                    add(transformed)
+                }
+            }
+        } else {
+            mapped.add(transformed)
+        }
+    }
+    return mapped ?: this
+}
+
 internal enum class BackupFailureKind {
     UNREADABLE,
     TOO_LARGE,

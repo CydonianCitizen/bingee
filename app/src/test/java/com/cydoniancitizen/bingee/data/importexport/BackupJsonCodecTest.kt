@@ -224,6 +224,154 @@ class BackupJsonCodecTest {
     }
 
     @Test
+    fun restoreNormalizesTmdbIdsBeforeResolvingEverySupportedReference() {
+        for (version in BACKUP_SCHEMA_VERSION_V1..BACKUP_SCHEMA_VERSION) {
+            val canonical = tmdbIdentityDocument().copy(schemaVersion = version)
+            val payload = JsonParser.parseString(
+                BackupJsonCodec.encode(canonical).toString(Charsets.UTF_8)
+            ).asJsonObject
+            val data = payload.getAsJsonObject("data")
+            if (version == BACKUP_SCHEMA_VERSION_V1) {
+                data.getAsJsonArray("library").forEach { it.asJsonObject.remove("mediaType") }
+                data.getAsJsonArray("ratings").forEach { it.asJsonObject.remove("mediaType") }
+            }
+            val media = data.getAsJsonArray("media")
+            val movie = media[0].asJsonObject
+            val series = media[1].asJsonObject
+            movie.getAsJsonObject("primaryRef").addProperty("externalId", "0101")
+            series.getAsJsonObject("primaryRef").addProperty("externalId", "01399")
+
+            val season = data.getAsJsonArray("seasons")[0].asJsonObject
+            season.getAsJsonObject("mediaRef").addProperty("externalId", "01399")
+            season.getAsJsonObject("externalRef").addProperty("externalId", "0501")
+            val episode = data.getAsJsonArray("episodes")[0].asJsonObject
+            episode.getAsJsonObject("seasonRef").addProperty("externalId", "0501")
+            episode.getAsJsonObject("externalRef").addProperty("externalId", "0601")
+
+            data.getAsJsonArray("library")[0].asJsonObject.getAsJsonObject("mediaRef")
+                .addProperty("externalId", "0101")
+            data.getAsJsonArray("library")[1].asJsonObject.getAsJsonObject("mediaRef")
+                .addProperty("externalId", "01399")
+            data.getAsJsonArray("movieProgress")[0].asJsonObject.getAsJsonObject("mediaRef")
+                .addProperty("externalId", "0101")
+            data.getAsJsonArray("seriesProgress")[0].asJsonObject.getAsJsonObject("mediaRef")
+                .addProperty("externalId", "01399")
+            data.getAsJsonArray("abandonedSeries")[0].asJsonObject.getAsJsonObject("mediaRef")
+                .addProperty("externalId", "01399")
+            data.getAsJsonArray("episodeProgress")[0].asJsonObject.getAsJsonObject("episodeRef")
+                .addProperty("externalId", "0601")
+            data.getAsJsonArray("ratings")[0].asJsonObject.getAsJsonObject("mediaRef")
+                .addProperty("externalId", "0101")
+
+            val bytes = payload.toString().toByteArray(Charsets.UTF_8)
+            val decoded = BackupJsonCodec.parse(bytes)
+            assertTrue("v$version JSON should decode", decoded is BackupParseResult.Success)
+            val validation = validate((decoded as BackupParseResult.Success).document)
+            assertTrue("v$version mixed legacy IDs should resolve", validation is BackupValidationResult.Success)
+            val expected = if (version == BACKUP_SCHEMA_VERSION_V1) {
+                canonical.copy(
+                    data = canonical.data.copy(
+                        library = canonical.data.library.map { it.copy(mediaType = null) },
+                        ratings = canonical.data.ratings.map { it.copy(mediaType = null) }
+                    )
+                )
+            } else {
+                canonical
+            }
+            assertEquals(
+                "v$version should canonicalize the restore plan",
+                expected,
+                (validation as BackupValidationResult.Success).plan.document
+            )
+        }
+    }
+
+    @Test
+    fun exportCanonicalizesLegacyTmdbRefsAndRejectsCollisionsWithValidationKind() {
+        val canonical = tmdbIdentityDocument()
+        val legacy = canonical.copy(
+            data = canonical.data.copy(
+                media = canonical.data.media.mapIndexed { index, item ->
+                    val id = if (index == 0) "0101" else "01399"
+                    item.copy(primaryRef = ref(id))
+                },
+                seasons = canonical.data.seasons.map { it.copy(mediaRef = ref("01399"), externalRef = ref("0501")) },
+                episodes = canonical.data.episodes.map { it.copy(seasonRef = ref("0501"), externalRef = ref("0601")) },
+                library = canonical.data.library.map {
+                    it.copy(mediaRef = ref(if (it.mediaType == MediaType.MOVIE) "0101" else "01399"))
+                },
+                movieProgress = canonical.data.movieProgress.map { it.copy(mediaRef = ref("0101")) },
+                seriesProgress = canonical.data.seriesProgress.map { it.copy(mediaRef = ref("01399")) },
+                abandonedSeries = canonical.data.abandonedSeries.map { it.copy(mediaRef = ref("01399")) },
+                episodeProgress = canonical.data.episodeProgress.map { it.copy(episodeRef = ref("0601")) },
+                ratings = canonical.data.ratings.map { it.copy(mediaRef = ref("0101")) }
+            )
+        )
+        val encoded = BackupJsonCodec.encode(legacy)
+        val json = JsonParser.parseString(encoded.toString(Charsets.UTF_8)).asJsonObject
+        val data = json.getAsJsonObject("data")
+        assertEquals(
+            "101",
+            data.getAsJsonArray("media")[0].asJsonObject
+                .getAsJsonObject("primaryRef")["externalId"].asString
+        )
+        assertEquals(
+            "1399",
+            data.getAsJsonArray("media")[1].asJsonObject
+                .getAsJsonObject("primaryRef")["externalId"].asString
+        )
+        assertEquals(
+            "101",
+            data.getAsJsonArray("library")[0].asJsonObject
+                .getAsJsonObject("mediaRef")["externalId"].asString
+        )
+        val parsed = BackupJsonCodec.parse(encoded) as BackupParseResult.Success
+        val validation = validate(parsed.document)
+        assertTrue(validation is BackupValidationResult.Success)
+
+        val movie = canonical.data.media.first { it.mediaType == MediaType.MOVIE }
+        val collision = canonical.copy(
+            data = canonical.data.copy(
+                media = listOf(
+                    movie.copy(primaryRef = ref("0101"), externalRefs = listOf(ref("0101"))),
+                    movie.copy(primaryRef = ref("101"), externalRefs = listOf(ref("101")), title = "Other movie")
+                )
+            )
+        )
+        try {
+            BackupJsonCodec.encode(collision)
+            throw AssertionError("Expected post-canonicalization identity collision rejection")
+        } catch (failure: BackupExportFailure) {
+            assertEquals(BackupFailureKind.CONFLICTING_REFERENCE, failure.kind)
+        }
+    }
+
+    @Test
+    fun exportCanonicalizationDoesNotApplyRestoreOnlyPersonalDateChecks() {
+        val original = fullDocument()
+        val futureDate = LocalDate.of(2099, 1, 1)
+        val legacy = original.copy(
+            data = original.data.copy(
+                media = original.data.media.map {
+                    it.copy(primaryRef = ref("0001"), externalRefs = listOf(ref("1")))
+                },
+                library = original.data.library.map { it.copy(mediaRef = ref("0001")) },
+                movieProgress = original.data.movieProgress.map {
+                    it.copy(mediaRef = ref("0001"), watchedDate = futureDate)
+                },
+                ratings = original.data.ratings.map { it.copy(mediaRef = ref("0001")) }
+            )
+        )
+
+        val bytes = BackupJsonCodec.encode(legacy)
+        val parsed = BackupJsonCodec.parse(bytes) as BackupParseResult.Success
+        assertEquals(futureDate, parsed.document.data.movieProgress.single().watchedDate)
+        val restoreValidation = BackupValidator.validate(parsed.document, validationDate, validationNow)
+        assertTrue(restoreValidation is BackupValidationResult.Failure)
+        assertEquals(BackupFailureKind.VALIDATION, (restoreValidation as BackupValidationResult.Failure).failure.kind)
+    }
+
+    @Test
     fun v3RoundTripsPortablePreferencesWhileV1AndV2UseTheirDefaults() {
         val preferences = BackupPreferences(
             notificationLeadDays = 7,
@@ -685,6 +833,39 @@ class BackupJsonCodecTest {
         .toString(Charsets.UTF_8)
         .replace(Regex("\"$key\":\\s*[0-9]+"), "\"$key\":$value")
         .toByteArray(Charsets.UTF_8)
+
+    private fun tmdbIdentityDocument(): BackupDocument {
+        val movieRef = ref("101")
+        val seriesRef = ref("1399")
+        val seasonRef = ref("501")
+        val episodeRef = ref("601")
+        val timestamp = Instant.parse("2026-08-04T10:00:00Z")
+        return BackupDocument(
+            formatId = BACKUP_FORMAT_ID,
+            schemaVersion = BACKUP_SCHEMA_VERSION,
+            exportedAt = timestamp,
+            data = BackupData(
+                media = listOf(
+                    BackupMedia(movieRef, listOf(movieRef), MediaType.MOVIE, "Movie", null, null, null, null),
+                    BackupMedia(seriesRef, listOf(seriesRef), MediaType.SERIES, "Series", null, null, null, null)
+                ),
+                seasons = listOf(BackupSeason(seriesRef, seasonRef, 0, "Specials", null, null, null, 1)),
+                episodes = listOf(BackupEpisode(seasonRef, episodeRef, 1, "Episode", null, null, null, null)),
+                library = listOf(
+                    BackupLibraryEntry(movieRef, timestamp, MediaType.MOVIE),
+                    BackupLibraryEntry(seriesRef, timestamp, MediaType.SERIES)
+                ),
+                movieProgress = listOf(BackupMovieProgress(movieRef, timestamp, LocalDate.of(2026, 8, 3))),
+                episodeProgress = listOf(BackupEpisodeProgress(episodeRef, timestamp)),
+                ratings = listOf(BackupRating(movieRef, 8, timestamp, timestamp, MediaType.MOVIE)),
+                preferences = BackupPreferences(1, true, true, true),
+                seriesProgress = listOf(BackupSeriesProgress(seriesRef, timestamp, LocalDate.of(2026, 8, 2))),
+                abandonedSeries = listOf(BackupAbandonedSeries(seriesRef))
+            )
+        )
+    }
+
+    private fun ref(id: String) = BackupRef(MediaSource.TMDB, id)
 
     private fun fullDocument() = BackupDocument(
         formatId = BACKUP_FORMAT_ID,

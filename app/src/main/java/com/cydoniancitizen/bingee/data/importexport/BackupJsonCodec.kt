@@ -29,10 +29,19 @@ import kotlinx.coroutines.CancellationException
 internal object BackupJsonCodec {
     fun encode(document: BackupDocument): ByteArray {
         ensureRestorableLimits(document.data)
+        val normalizedDocument = document.withCanonicalTmdbRefs()
+        val documentToWrite = if (normalizedDocument === document) {
+            document
+        } else {
+            when (val validation = BackupValidator.validateForExport(normalizedDocument)) {
+                is BackupValidationResult.Success -> validation.plan.document
+                is BackupValidationResult.Failure -> throw BackupExportFailure(validation.failure.kind)
+            }
+        }
         val output = ByteArrayOutputStream(32 * 1024)
         JsonWriter(OutputStreamWriter(SizeLimitedOutputStream(output), StandardCharsets.UTF_8)).use { writer ->
             writer.serializeNulls = true
-            writeDocument(writer, document)
+            writeDocument(writer, documentToWrite)
         }
         return output.toByteArray()
     }
@@ -73,10 +82,7 @@ internal object BackupJsonCodec {
         if (tooMany || textTooLarge) throw BackupExportFailure()
     }
 
-    private fun BackupRef.isRestorable(): Boolean = source == MediaSource.TMDB &&
-        externalId.length in 1..BackupLimits.MAX_STRING &&
-        externalId.all { it in '0'..'9' } &&
-        externalId.toLongOrNull()?.let { it > 0 } == true
+    private fun BackupRef.isRestorable(): Boolean = canonicalTmdbIdOrNull() != null
 
     private fun exceedsStringLimit(value: String?): Boolean = value != null && value.length > BackupLimits.MAX_STRING
 

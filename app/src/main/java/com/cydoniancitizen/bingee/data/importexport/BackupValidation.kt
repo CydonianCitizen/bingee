@@ -33,27 +33,40 @@ internal data class BackupPreview(
 )
 
 internal object BackupValidator {
-    fun validate(document: BackupDocument, today: LocalDate, now: Instant): BackupValidationResult = try {
+    fun validate(document: BackupDocument, today: LocalDate, now: Instant): BackupValidationResult {
         val cutoff = minOf(document.exportedAt, now)
-        val hasValidPersonalDate: (LocalDate?) -> Boolean = { date ->
+        return validateDocument(document) { date ->
             date == null || !date.isAfter(today) ||
                 date.atStartOfDay().toInstant(ZoneOffset.ofHours(14)) <= cutoff
         }
+    }
+
+    /** Applies graph validation for export without imposing restore-device time checks on personal dates. */
+    internal fun validateForExport(document: BackupDocument): BackupValidationResult =
+        validateDocument(document) { true }
+
+    private fun validateDocument(
+        document: BackupDocument,
+        hasValidPersonalDate: (LocalDate?) -> Boolean
+    ): BackupValidationResult = try {
         require(document.formatId == BACKUP_FORMAT_ID, BackupFailureKind.WRONG_FORMAT)
         require(
             document.schemaVersion in BACKUP_SCHEMA_VERSION_V1..BACKUP_SCHEMA_VERSION,
             BackupFailureKind.UNSUPPORTED_VERSION
         )
-        val data = document.data
         val maxEpisodeRecords = if (document.schemaVersion >= BACKUP_SCHEMA_VERSION) {
             BackupLimits.MAX_EPISODES
         } else {
             BackupLimits.MAX_LEGACY_EPISODES
         }
-        require(data.media.size <= BackupLimits.MAX_MEDIA, BackupFailureKind.TOO_LARGE)
-        require(data.seasons.size <= BackupLimits.MAX_SEASONS, BackupFailureKind.TOO_LARGE)
-        require(data.episodes.size <= maxEpisodeRecords, BackupFailureKind.TOO_LARGE)
-        require(data.episodeProgress.size <= maxEpisodeRecords, BackupFailureKind.TOO_LARGE)
+        val inputData = document.data
+        require(inputData.media.size <= BackupLimits.MAX_MEDIA, BackupFailureKind.TOO_LARGE)
+        require(inputData.seasons.size <= BackupLimits.MAX_SEASONS, BackupFailureKind.TOO_LARGE)
+        require(inputData.episodes.size <= maxEpisodeRecords, BackupFailureKind.TOO_LARGE)
+        require(inputData.episodeProgress.size <= maxEpisodeRecords, BackupFailureKind.TOO_LARGE)
+
+        val normalizedDocument = document.withCanonicalTmdbRefs()
+        val data = normalizedDocument.data
 
         val mediaByRef = linkedMapOf<String, BackupMedia>()
         val mediaPrimaryKeys = hashSetOf<String>()
@@ -214,7 +227,7 @@ internal object BackupValidator {
         }
 
         require(data.preferences.notificationLeadDays in setOf(0, 1, 3, 7), BackupFailureKind.VALIDATION)
-        BackupValidationResult.Success(ValidatedBackupPlan(document))
+        BackupValidationResult.Success(ValidatedBackupPlan(normalizedDocument))
     } catch (failure: BackupValidationFailure) {
         BackupValidationResult.Failure(failure)
     } catch (_: Exception) {
@@ -253,14 +266,7 @@ internal object BackupValidator {
     }
 
     private fun checkProvider(ref: BackupRef) {
-        require(ref.source == MediaSource.TMDB, BackupFailureKind.VALIDATION)
-        require(ref.externalId.isNotBlank(), BackupFailureKind.VALIDATION)
-        require(ref.externalId.length <= BackupLimits.MAX_STRING, BackupFailureKind.VALIDATION)
-        require(
-            ref.externalId.all { it in '0'..'9' } &&
-                ref.externalId.toLongOrNull()?.let { it > 0 } == true,
-            BackupFailureKind.VALIDATION
-        )
+        require(ref.canonicalTmdbIdOrNull() != null, BackupFailureKind.VALIDATION)
     }
 
     private fun checkText(value: String?) {

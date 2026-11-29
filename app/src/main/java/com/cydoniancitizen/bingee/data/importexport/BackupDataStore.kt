@@ -50,6 +50,14 @@ internal fun interface RestoreFailureInjector {
     fun check(stage: RestoreStage)
 }
 
+private val backupRefOrdering = compareBy<BackupRef>(
+    { it.source.name },
+    { it.canonicalIdForOrdering() }
+)
+
+private fun BackupRef.canonicalIdForOrdering(): String =
+    if (externalId.firstOrNull() != '0') externalId else canonicalTmdbIdOrNull() ?: externalId
+
 @Singleton
 internal class BackupDataStore @Inject constructor(
     private val database: BingeeDatabase,
@@ -87,7 +95,7 @@ internal class BackupDataStore @Inject constructor(
             val primaryByMedia = media.associate { entity ->
                 entity.localMediaId to refsByMedia.getValue(entity.localMediaId)
                     .map { BackupRef(it.source, it.externalId) }
-                    .sortedWith(compareBy({ it.source.name }, { it.externalId }))
+                    .sortedWith(backupRefOrdering)
                     .first()
             }
             val mediaRecords = media.map { entity ->
@@ -95,7 +103,7 @@ internal class BackupDataStore @Inject constructor(
                     primaryRef = primaryByMedia.getValue(entity.localMediaId),
                     externalRefs = refsByMedia.getValue(entity.localMediaId)
                         .map { BackupRef(it.source, it.externalId) }
-                        .sortedWith(compareBy({ it.source.name }, { it.externalId })),
+                        .sortedWith(backupRefOrdering),
                     mediaType = entity.mediaType,
                     title = entity.title,
                     originalTitle = entity.originalTitle,
@@ -108,7 +116,10 @@ internal class BackupDataStore @Inject constructor(
                         .map { BackupGenre(it.name, it.source, it.genreId) },
                     runtimeMinutes = entity.runtimeMinutes.takeIf { entity.mediaType == MediaType.MOVIE }
                 )
-            }.sortedWith(compareBy({ it.primaryRef.source.name }, { it.primaryRef.externalId }, { it.mediaType.name }))
+            }.sortedWith(
+                compareBy<BackupMedia, BackupRef>(backupRefOrdering) { it.primaryRef }
+                    .thenBy { it.mediaType.name }
+            )
 
             val selectedSeries = media.filter { it.mediaType == MediaType.SERIES }.map { it.localMediaId }.toSet()
             val seasons = rows.seasons.filter { it.localMediaId in selectedSeries }
@@ -126,11 +137,9 @@ internal class BackupDataStore @Inject constructor(
                     isKnownEmpty = season.isKnownEmpty
                 )
             }.sortedWith(
-                compareBy({
-                    it.mediaRef.source.name
-                }, {
-                    it.mediaRef.externalId
-                }, { it.seasonNumber }, { it.externalRef.source.name }, { it.externalRef.externalId })
+                compareBy<BackupSeason, BackupRef>(backupRefOrdering) { it.mediaRef }
+                    .thenBy { it.seasonNumber }
+                    .thenBy(backupRefOrdering) { it.externalRef }
             )
 
             val seasonRefs = seasons.associate { it.localSeasonId to BackupRef(it.source, it.externalId) }
@@ -148,11 +157,9 @@ internal class BackupDataStore @Inject constructor(
                     stillUrl = episode.stillUrl
                 )
             }.sortedWith(
-                compareBy({
-                    it.seasonRef.source.name
-                }, {
-                    it.seasonRef.externalId
-                }, { it.episodeNumber }, { it.externalRef.source.name }, { it.externalRef.externalId })
+                compareBy<BackupEpisode, BackupRef>(backupRefOrdering) { it.seasonRef }
+                    .thenBy { it.episodeNumber }
+                    .thenBy(backupRefOrdering) { it.externalRef }
             )
 
             val episodeRefById = rows.episodes.associate { it.localEpisodeId to BackupRef(it.source, it.externalId) }
@@ -187,22 +194,33 @@ internal class BackupDataStore @Inject constructor(
                             typeByMedia.getValue(it.localMediaId)
                         )
                     }
-                    .sortedWith(compareBy({ it.mediaRef.source.name }, { it.mediaRef.externalId })),
+                    .sortedWith(
+                        compareBy<BackupLibraryEntry, BackupRef>(backupRefOrdering) { it.mediaRef }
+                            .thenBy { it.mediaType?.name.orEmpty() }
+                    ),
                 movieProgress = rows.movieProgress.filter { it.localMediaId in portableMediaIds }
                     .map { BackupMovieProgress(primaryByMedia.getValue(it.localMediaId), it.watchedAt, it.watchedDate) }
-                    .sortedWith(compareBy({ it.mediaRef.source.name }, { it.mediaRef.externalId })),
+                    .sortedWith(
+                        compareBy<BackupMovieProgress, BackupRef>(backupRefOrdering) { it.mediaRef }
+                    ),
                 seriesProgress = rows.seriesProgress.filter { it.localMediaId in portableMediaIds }
                     .map {
                         BackupSeriesProgress(primaryByMedia.getValue(it.localMediaId), it.completedAt, it.watchedDate)
                     }
-                    .sortedWith(compareBy({ it.mediaRef.source.name }, { it.mediaRef.externalId })),
+                    .sortedWith(
+                        compareBy<BackupSeriesProgress, BackupRef>(backupRefOrdering) { it.mediaRef }
+                    ),
                 abandonedSeries = rows.seriesStateOverrides
                     .filter { it.isAbandoned && it.localMediaId in portableMediaIds }
                     .map { BackupAbandonedSeries(primaryByMedia.getValue(it.localMediaId)) }
-                    .sortedWith(compareBy({ it.mediaRef.source.name }, { it.mediaRef.externalId })),
+                    .sortedWith(
+                        compareBy<BackupAbandonedSeries, BackupRef>(backupRefOrdering) { it.mediaRef }
+                    ),
                 episodeProgress = rows.episodeProgress.filter { it.localEpisodeId in episodeRefById }
                     .map { BackupEpisodeProgress(episodeRefById.getValue(it.localEpisodeId), it.watchedAt) }
-                    .sortedWith(compareBy({ it.episodeRef.source.name }, { it.episodeRef.externalId })),
+                    .sortedWith(
+                        compareBy<BackupEpisodeProgress, BackupRef>(backupRefOrdering) { it.episodeRef }
+                    ),
                 ratings = rows.ratings.filter { it.localMediaId in portableMediaIds }
                     .map {
                         BackupRating(
@@ -213,7 +231,10 @@ internal class BackupDataStore @Inject constructor(
                             typeByMedia.getValue(it.localMediaId)
                         )
                     }
-                    .sortedWith(compareBy({ it.mediaRef.source.name }, { it.mediaRef.externalId })),
+                    .sortedWith(
+                        compareBy<BackupRating, BackupRef>(backupRefOrdering) { it.mediaRef }
+                            .thenBy { it.mediaType?.name.orEmpty() }
+                    ),
                 preferences = dataPreferences
             )
         }

@@ -157,6 +157,113 @@ class BackupValidatorTest {
     }
 
     @Test
+    fun canonicalizesLeadingZeroIdsAcrossTypedMediaAndTheirProgress() {
+        val movieRef = ref("0101")
+        val seriesRef = ref("101")
+        val seasonRef = ref("0201")
+        val episodeRef = ref("0301")
+        val data = baseData().copy(
+            media = listOf(
+                movieWithId("0101"),
+                series().copy(primaryRef = seriesRef, externalRefs = listOf(seriesRef))
+            ),
+            seasons = listOf(season().copy(mediaRef = seriesRef, externalRef = seasonRef)),
+            episodes = listOf(episode().copy(seasonRef = seasonRef, externalRef = episodeRef)),
+            library = listOf(
+                BackupLibraryEntry(movieRef, instant, MediaType.MOVIE),
+                BackupLibraryEntry(seriesRef, instant, MediaType.SERIES)
+            ),
+            movieProgress = listOf(BackupMovieProgress(movieRef, instant)),
+            seriesProgress = listOf(BackupSeriesProgress(seriesRef, instant)),
+            abandonedSeries = listOf(BackupAbandonedSeries(seriesRef)),
+            episodeProgress = listOf(BackupEpisodeProgress(episodeRef, instant)),
+            ratings = listOf(
+                BackupRating(movieRef, 8, instant, instant, MediaType.MOVIE),
+                BackupRating(seriesRef, 7, instant, instant, MediaType.SERIES)
+            )
+        )
+
+        val result = validate(document(data))
+
+        assertTrue(result is BackupValidationResult.Success)
+        val normalized = (result as BackupValidationResult.Success).plan.document.data
+        assertEquals("101", normalized.media[0].primaryRef.externalId)
+        assertEquals("101", normalized.media[0].externalRefs.single().externalId)
+        assertEquals("101", normalized.media[1].primaryRef.externalId)
+        assertEquals("101", normalized.media[1].externalRefs.single().externalId)
+        assertEquals("101", normalized.seasons.single().mediaRef.externalId)
+        assertEquals("201", normalized.seasons.single().externalRef.externalId)
+        assertEquals("201", normalized.episodes.single().seasonRef.externalId)
+        assertEquals("301", normalized.episodes.single().externalRef.externalId)
+        assertEquals(listOf("101", "101"), normalized.library.map { it.mediaRef.externalId })
+        assertEquals("101", normalized.movieProgress.single().mediaRef.externalId)
+        assertEquals("101", normalized.seriesProgress.single().mediaRef.externalId)
+        assertEquals("101", normalized.abandonedSeries.single().mediaRef.externalId)
+        assertEquals("301", normalized.episodeProgress.single().episodeRef.externalId)
+        assertEquals(listOf("101", "101"), normalized.ratings.map { it.mediaRef.externalId })
+        assertEquals(data.movieProgress.single().watchedAt, normalized.movieProgress.single().watchedAt)
+        assertEquals(data.seriesProgress.single().completedAt, normalized.seriesProgress.single().completedAt)
+        assertEquals(data.ratings.map { it.rating }, normalized.ratings.map { it.rating })
+    }
+
+    @Test
+    fun leadingZeroCollisionsKeepExistingDuplicateAndConflictKinds() {
+        val duplicateMedia = baseData().copy(
+            media = listOf(movieWithId("0101"), movieWithId("101"))
+        )
+        assertEquals(BackupFailureKind.DUPLICATE_IDENTITY, failure(duplicateMedia))
+
+        val conflictingMedia = duplicateMedia.copy(
+            media = listOf(movieWithId("0101"), movieWithId("101").copy(title = "Different"))
+        )
+        assertEquals(BackupFailureKind.CONFLICTING_REFERENCE, failure(conflictingMedia))
+
+        val duplicateAliases = baseData().copy(
+            media = listOf(movieWithId("0101").copy(externalRefs = listOf(ref("0101"), ref("101"))))
+        )
+        assertEquals(BackupFailureKind.DUPLICATE_IDENTITY, failure(duplicateAliases))
+
+        val duplicateSeasons = baseData().copy(
+            media = listOf(series()),
+            seasons = listOf(
+                season().copy(externalRef = ref("01001"), seasonNumber = 0),
+                season().copy(externalRef = ref("1001"), seasonNumber = 1)
+            )
+        )
+        assertEquals(BackupFailureKind.CONFLICTING_REFERENCE, failure(duplicateSeasons))
+
+        val duplicateEpisodes = baseData().copy(
+            media = listOf(series()),
+            seasons = listOf(season()),
+            episodes = listOf(
+                episode().copy(externalRef = ref("020001"), episodeNumber = 1),
+                episode().copy(externalRef = ref("20001"), episodeNumber = 2)
+            )
+        )
+        assertEquals(BackupFailureKind.CONFLICTING_REFERENCE, failure(duplicateEpisodes))
+    }
+
+    @Test
+    fun acceptsLongMaxAndLengthBoundedLeadingZerosButRejectsInvalidDigits() {
+        val maximum = Long.MAX_VALUE.toString()
+        val maxResult = validate(document(baseData().copy(media = listOf(movieWithId(maximum)))))
+        assertTrue(maxResult is BackupValidationResult.Success)
+
+        val atLimit = "0".repeat(BackupLimits.MAX_STRING - 1) + "1"
+        val normalized = validate(document(baseData().copy(media = listOf(movieWithId(atLimit)))))
+        assertTrue(normalized is BackupValidationResult.Success)
+        assertEquals(
+            "1",
+            (normalized as BackupValidationResult.Success).plan.document.data.media.single()
+                .primaryRef.externalId
+        )
+
+        assertTmdbIdRejected("0".repeat(BackupLimits.MAX_STRING) + "1")
+        assertTmdbIdRejected("١٠١")
+        assertTmdbIdRejected("+101")
+    }
+
+    @Test
     fun rejectsZeroTmdbId() {
         assertTmdbIdRejected("0")
     }
@@ -248,6 +355,20 @@ class BackupValidatorTest {
     }
 
     @Test
+    fun leadingZeroAliasCannotMakeAnUntypedMovieOrSeriesReferenceAppearUnique() {
+        val pair = listOf(
+            movieWithId("0101"),
+            series().copy(primaryRef = ref("101"), externalRefs = listOf(ref("101")))
+        )
+        val untyped = baseData().copy(
+            media = pair,
+            library = listOf(BackupLibraryEntry(ref("101"), instant))
+        )
+
+        assertEquals(BackupFailureKind.CONFLICTING_REFERENCE, failure(untyped))
+    }
+
+    @Test
     fun previewContainsIncomingAndCurrentCountsWithoutSensitiveState() {
         val plan = (
             validate(
@@ -260,8 +381,10 @@ class BackupValidatorTest {
         assertEquals(7, preview.currentLibraryCount)
     }
 
-    private fun failure(data: BackupData): BackupFailureKind =
-        ((validate(document(data)) as BackupValidationResult.Failure).failure.kind)
+    private fun failure(data: BackupData): BackupFailureKind = when (val result = validate(document(data))) {
+        is BackupValidationResult.Failure -> result.failure.kind
+        is BackupValidationResult.Success -> throw AssertionError("Expected validation failure")
+    }
 
     private fun validate(document: BackupDocument) = BackupValidator.validate(document, today, validationNow)
 

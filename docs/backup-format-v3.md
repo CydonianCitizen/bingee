@@ -6,6 +6,17 @@ Exports use compact UTF-8 JSON without indentation. This changes formatting only
 values, escaping and the v3 schema stay the same. Import accepts both compact and indented backups;
 the existing 50 MiB UTF-8 limit applies to the actual encoded bytes.
 
+## TMDB ID canonicalization
+
+TMDB references in v1, v2, and v3 backups accept positive ASCII decimal IDs with leading zeros. Restore
+canonicalizes those IDs before resolving media, season, episode, library, progress, abandoned-series,
+and rating references; export always emits the canonical decimal form without leading zeros. The
+original ID string must fit the existing 8,192-character limit and its value must fit a positive
+signed 64-bit integer. If two declarations in the same identity namespace resolve to the same
+canonical ID, restore rejects the backup instead of merging records. Movies and series may retain the
+same numeric TMDB ID when their references identify the media type; an untyped ambiguous reference
+remains invalid.
+
 ## Portable preferences
 
 V3 adds these required fields to `data.preferences`:
