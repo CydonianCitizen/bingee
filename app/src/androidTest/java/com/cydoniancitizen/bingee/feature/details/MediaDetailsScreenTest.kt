@@ -3,7 +3,6 @@ package com.cydoniancitizen.bingee.feature.details
 import android.app.UiAutomation
 import android.content.res.Configuration
 import android.graphics.Bitmap
-import android.net.Uri
 import android.util.DisplayMetrics
 import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
@@ -63,6 +62,9 @@ import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
+import coil3.SingletonImageLoader
+import coil3.asImage
+import coil3.memory.MemoryCache
 import com.cydoniancitizen.bingee.R
 import com.cydoniancitizen.bingee.core.designsystem.theme.BingeeTheme
 import com.cydoniancitizen.bingee.core.model.CacheFreshness
@@ -1366,21 +1368,16 @@ class MediaDetailsScreenTest {
     }
 
     @Test
-    fun adaptiveEpisodeThumbnailsYieldToTextAndBlurOnlyUnwatchedImages() {
+    fun adaptiveEpisodeThumbnailsYieldToTextAndBlurOnlyUnwatchedImages() = withCachedEpisodeStill { stillUrl ->
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val args = InstrumentationRegistry.getArguments()
         val width = args.getString("detailsWidthDp")?.toInt() ?: context.resources.configuration.screenWidthDp
         val font = args.getString("detailsFontScale")?.toFloat() ?: context.resources.configuration.fontScale
         val expectedImage = width >= 400 && font <= 1.2f
-        val imageFile = java.io.File(instrumentation.targetContext.cacheDir, "m4-checker.png")
-        val pixels = IntArray(160 * 90) { if ((it / 160 / 10 + it % 160 / 10) % 2 == 0) -16777216 else -1 }
-        imageFile.outputStream().use {
-            Bitmap.createBitmap(pixels, 160, 90, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it)
-        }
         val original = fetchedSeason(1, "Photo fixture", watched = 1, trackable = 2)
         val cached = original.copy(
             episodes = original.episodes.map {
-                it.copy(episode = it.episode.copy(stillUrl = Uri.fromFile(imageFile).toString()))
+                it.copy(episode = it.episode.copy(stillUrl = stillUrl))
             }
         )
         var state by mutableStateOf(
@@ -1452,6 +1449,20 @@ class MediaDetailsScreenTest {
             val watched = capture(context.getString(R.string.detail_episode_title, 1, "Photo fixture episode 1"))
             save(watched, "m4-photo-watched.png")
             assertTrue("Watched still must remain sharp", contrast(watched) > sharpContrast * 0.8f)
+        }
+    }
+
+    private fun withCachedEpisodeStill(test: (String) -> Unit) {
+        val stillUrl = "https://image.tmdb.org/t/p/w300/bingee-test-checker.png"
+        val cache = checkNotNull(SingletonImageLoader.get(context).memoryCache)
+        val key = MemoryCache.Key(stillUrl)
+        val pixels = IntArray(160 * 90) { if ((it / 160 / 10 + it % 160 / 10) % 2 == 0) -16777216 else -1 }
+        val checker = Bitmap.createBitmap(pixels, 160, 90, Bitmap.Config.ARGB_8888)
+        cache[key] = MemoryCache.Value(checker.asImage())
+        try {
+            test(stillUrl)
+        } finally {
+            cache.remove(key)
         }
     }
 

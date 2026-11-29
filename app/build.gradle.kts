@@ -76,6 +76,8 @@ dependencies {
     testImplementation(libs.okhttp.mockwebserver)
 
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
+    // Compose UI Test still brings Espresso 3.5.0, which cannot initialize on API 37.
+    androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.room.testing)
     androidTestImplementation(libs.androidx.work.testing)
