@@ -2,7 +2,9 @@ package com.cydoniancitizen.bingee.data.importexport
 
 import com.cydoniancitizen.bingee.core.model.MediaSource
 import com.cydoniancitizen.bingee.core.model.MediaType
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneOffset
 
 internal data class ValidatedBackupPlan(val document: BackupDocument)
 
@@ -31,7 +33,12 @@ internal data class BackupPreview(
 )
 
 internal object BackupValidator {
-    fun validate(document: BackupDocument, today: LocalDate): BackupValidationResult = try {
+    fun validate(document: BackupDocument, today: LocalDate, now: Instant): BackupValidationResult = try {
+        val cutoff = minOf(document.exportedAt, now)
+        val hasValidPersonalDate: (LocalDate?) -> Boolean = { date ->
+            date == null || !date.isAfter(today) ||
+                date.atStartOfDay().toInstant(ZoneOffset.ofHours(14)) <= cutoff
+        }
         require(document.formatId == BACKUP_FORMAT_ID, BackupFailureKind.WRONG_FORMAT)
         require(
             document.schemaVersion in BACKUP_SCHEMA_VERSION_V1..BACKUP_SCHEMA_VERSION,
@@ -180,15 +187,15 @@ internal object BackupValidator {
         data.movieProgress.forEach { progress ->
             mediaByRef.mediaFor(progress.mediaRef, MediaType.MOVIE)
             // Provider release dates can change after a personal date was saved. Restore preserves
-            // that history independently of metadata, while still rejecting future personal dates.
-            require(progress.watchedDate?.isAfter(today) != true, BackupFailureKind.VALIDATION)
+            // that history independently of metadata and checks future dates against both instants.
+            require(hasValidPersonalDate(progress.watchedDate), BackupFailureKind.VALIDATION)
             require(movieProgressRefs.add(progress.mediaRef.key()), BackupFailureKind.DUPLICATE_IDENTITY)
         }
 
         val seriesProgressRefs = hashSetOf<String>()
         data.seriesProgress.forEach { progress ->
             mediaByRef.mediaFor(progress.mediaRef, MediaType.SERIES)
-            require(progress.watchedDate?.isAfter(today) != true, BackupFailureKind.VALIDATION)
+            require(hasValidPersonalDate(progress.watchedDate), BackupFailureKind.VALIDATION)
             require(seriesProgressRefs.add(progress.mediaRef.key()), BackupFailureKind.DUPLICATE_IDENTITY)
         }
 

@@ -20,6 +20,7 @@ import org.junit.Test
 
 class BackupJsonCodecTest {
     private val validationDate = LocalDate.of(2026, 8, 18)
+    private val validationNow = Instant.parse("2026-08-18T12:00:00Z")
 
     @Test
     fun compactExportPreservesWhitespaceInsideUserTextAndRoundTrips() {
@@ -373,7 +374,7 @@ class BackupJsonCodecTest {
             assertEquals(count, document.data.episodes.size)
             assertTrue(
                 "Backup v$version must remain restorable above the v3 count ceiling",
-                BackupValidator.validate(document, validationDate) is BackupValidationResult.Success
+                BackupValidator.validate(document, validationDate, validationNow) is BackupValidationResult.Success
             )
         }
     }
@@ -618,7 +619,7 @@ class BackupJsonCodecTest {
         )
     }
 
-    private fun validate(document: BackupDocument) = BackupValidator.validate(document, validationDate)
+    private fun validate(document: BackupDocument) = BackupValidator.validate(document, validationDate, validationNow)
 
     @Test
     fun rejectsInvalidUtf8AndOversizedInput() {

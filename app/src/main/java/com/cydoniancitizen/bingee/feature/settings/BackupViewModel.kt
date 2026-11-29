@@ -19,6 +19,7 @@ import com.cydoniancitizen.bingee.domain.repository.ReleaseNotificationPreferenc
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.Clock
 import java.time.LocalDate
+import java.time.ZoneId
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -117,9 +118,10 @@ internal class BackupViewModel @Inject constructor(
                 }
                 mutableUiState.update { it.copy(operation = BackupOperation.VALIDATING) }
                 val document = (parsed as BackupParseResult.Success).document
-                val today = dateSource.currentDate()
+                val now = clock.instant()
+                val today = now.atZone(ZoneId.systemDefault()).toLocalDate()
                 // Validation walks and indexes every record of a file up to 50 MiB: keep it off the main thread.
-                val validation = withContext(validationDispatcher) { BackupValidator.validate(document, today) }
+                val validation = withContext(validationDispatcher) { BackupValidator.validate(document, today, now) }
                 if (validation is BackupValidationResult.Failure) {
                     fail(validation.failure.kind)
                     return@launch

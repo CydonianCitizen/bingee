@@ -4,12 +4,103 @@ import com.cydoniancitizen.bingee.core.model.MediaSource
 import com.cydoniancitizen.bingee.core.model.MediaType
 import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BackupValidatorTest {
     private val today = LocalDate.of(2026, 8, 18)
+    private val validationNow = Instant.parse("2026-08-18T09:00:00Z")
+
+    @Test
+    fun personalDatesFromLaterSourceZoneSurviveRestoreValidation() {
+        val watchedDate = LocalDate.of(2026, 11, 29)
+        val exportedAt = Instant.parse("2026-11-28T10:00:00Z")
+        val restoreDate = exportedAt.atZone(ZoneId.of("Pacific/Honolulu")).toLocalDate()
+        assertEquals(watchedDate, exportedAt.atZone(ZoneId.of("Pacific/Kiritimati")).toLocalDate())
+        assertEquals(LocalDate.of(2026, 11, 28), restoreDate)
+
+        val original = personalProgressDocument(watchedDate, exportedAt).copy(schemaVersion = BACKUP_SCHEMA_VERSION)
+        val parsed = BackupJsonCodec.parse(BackupJsonCodec.encode(original)) as BackupParseResult.Success
+
+        val result = BackupValidator.validate(parsed.document, restoreDate, exportedAt)
+
+        assertTrue(
+            "The personal November 29 dates must survive restore at Honolulu",
+            result is BackupValidationResult.Success
+        )
+        assertEquals(original, (result as BackupValidationResult.Success).plan.document)
+        assertEquals(watchedDate, result.plan.document.data.movieProgress.single().watchedDate)
+        assertEquals(watchedDate, result.plan.document.data.seriesProgress.single().watchedDate)
+    }
+
+    @Test
+    fun personalDatesRequireBothExportAndRestoreToReachTheUtcPlusFourteenBoundary() {
+        val watchedDate = LocalDate.of(2026, 11, 29)
+        val boundary = Instant.parse("2026-11-28T10:00:00Z")
+        val futureExport = Instant.parse("2099-01-01T00:00:00Z")
+
+        listOf(true, false).forEach { movieProgress ->
+            assertPersonalDateRejected(
+                watchedDate = watchedDate,
+                movieProgress = movieProgress,
+                exportedAt = boundary.minusNanos(1),
+                now = boundary
+            )
+            assertPersonalDateRejected(
+                watchedDate = watchedDate,
+                movieProgress = movieProgress,
+                exportedAt = futureExport,
+                now = boundary.minusNanos(1)
+            )
+            assertPersonalDateRejected(
+                watchedDate = watchedDate.plusDays(1),
+                movieProgress = movieProgress,
+                exportedAt = boundary,
+                now = boundary
+            )
+        }
+    }
+
+    @Test
+    fun oldExportStillAcceptsLocalTodayPastAndAbsentPersonalDates() {
+        listOf(today, today.minusDays(1), null).forEach { watchedDate ->
+            listOf(true, false).forEach { movieProgress ->
+                val result = BackupValidator.validate(
+                    personalProgressDocument(
+                        watchedDate,
+                        instant,
+                        movieProgress = movieProgress,
+                        seriesProgress = !movieProgress
+                    ),
+                    today,
+                    validationNow
+                )
+                assertTrue(
+                    "$watchedDate must remain valid for movieProgress=$movieProgress",
+                    result is BackupValidationResult.Success
+                )
+            }
+        }
+    }
+
+    @Test
+    fun maximumExportInstantDoesNotNeedConversionToRestoreLocalDate() {
+        val boundary = Instant.parse("2026-11-28T10:00:00Z")
+        val watchedDate = LocalDate.of(2026, 11, 29)
+        val document = personalProgressDocument(
+            watchedDate = watchedDate,
+            exportedAt = Instant.MAX,
+            movieProgress = true,
+            seriesProgress = false
+        )
+
+        val result = BackupValidator.validate(document, LocalDate.of(2026, 11, 28), boundary)
+
+        assertTrue(result is BackupValidationResult.Success)
+        assertEquals(Instant.MAX, (result as BackupValidationResult.Success).plan.document.exportedAt)
+    }
 
     @Test
     fun personalDatesBeforeUpdatedReleaseDatesSurviveBackupRoundTrip() {
@@ -172,7 +263,51 @@ class BackupValidatorTest {
     private fun failure(data: BackupData): BackupFailureKind =
         ((validate(document(data)) as BackupValidationResult.Failure).failure.kind)
 
-    private fun validate(document: BackupDocument) = BackupValidator.validate(document, today)
+    private fun validate(document: BackupDocument) = BackupValidator.validate(document, today, validationNow)
+
+    private fun assertPersonalDateRejected(
+        watchedDate: LocalDate,
+        movieProgress: Boolean,
+        exportedAt: Instant,
+        now: Instant
+    ) {
+        val result = BackupValidator.validate(
+            personalProgressDocument(
+                watchedDate,
+                exportedAt,
+                movieProgress = movieProgress,
+                seriesProgress = !movieProgress
+            ),
+            now.atZone(ZoneId.of("Pacific/Honolulu")).toLocalDate(),
+            now
+        )
+        assertTrue(
+            "$watchedDate must be rejected for movieProgress=$movieProgress",
+            result is BackupValidationResult.Failure
+        )
+        assertEquals(BackupFailureKind.VALIDATION, (result as BackupValidationResult.Failure).failure.kind)
+    }
+
+    private fun personalProgressDocument(
+        watchedDate: LocalDate?,
+        exportedAt: Instant,
+        movieProgress: Boolean = true,
+        seriesProgress: Boolean = true
+    ) = document(
+        baseData().copy(
+            media = listOf(movie(), series()),
+            movieProgress = if (movieProgress) {
+                listOf(BackupMovieProgress(movie().primaryRef, instant, watchedDate))
+            } else {
+                emptyList()
+            },
+            seriesProgress = if (seriesProgress) {
+                listOf(BackupSeriesProgress(series().primaryRef, instant, watchedDate))
+            } else {
+                emptyList()
+            }
+        )
+    ).copy(exportedAt = exportedAt)
 
     private fun assertTmdbIdRejected(id: String) {
         assertEquals(BackupFailureKind.VALIDATION, failure(baseData().copy(media = listOf(movieWithId(id)))))

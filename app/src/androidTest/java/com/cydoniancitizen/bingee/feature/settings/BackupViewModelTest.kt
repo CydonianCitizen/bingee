@@ -61,6 +61,7 @@ import org.junit.runner.RunWith
 class BackupViewModelTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val exportedAt = Instant.parse("2026-08-04T10:00:00Z")
+    private val validationNow = Instant.parse("2026-08-18T12:00:00Z")
     private val today = LocalDate.of(2026, 8, 18)
     private val backupFile = File(context.cacheDir, "synthetic-backup-test.json")
     private lateinit var database: BingeeDatabase
@@ -90,7 +91,7 @@ class BackupViewModelTest {
             PortableUserPreferencesStore(context, database, database.portableSnapshotDao())
         )
         validation = HeldDispatcher()
-        val existing = BackupValidator.validate(document("1"), today) as BackupValidationResult.Success
+        val existing = BackupValidator.validate(document("1"), today, validationNow) as BackupValidationResult.Success
         store.restore(existing.plan)
     }
 

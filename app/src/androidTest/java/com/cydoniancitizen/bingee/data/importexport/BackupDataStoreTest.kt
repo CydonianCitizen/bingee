@@ -48,6 +48,7 @@ import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.ZoneId
 import java.time.ZoneOffset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
@@ -74,6 +75,7 @@ class BackupDataStoreTest {
     private lateinit var store: BackupDataStore
     private val restoreGeneration = RestoreGeneration()
     private val exportedAt = Instant.parse("2026-08-04T10:00:00Z")
+    private val validationNow = Instant.parse("2026-08-18T12:00:00Z")
     private val validationDate = LocalDate.of(2026, 8, 18)
 
     @Before
@@ -548,6 +550,46 @@ class BackupDataStoreTest {
     }
 
     @Test
+    fun crossZoneRestoreKeepsMovieAndSeriesPersonalDatesThroughPreviewAndConfirmation() = runBlocking {
+        val transferInstant = Instant.parse("2026-11-28T10:00:00Z")
+        val watchedDate = LocalDate.of(2026, 11, 29)
+        val restoreDate = transferInstant.atZone(ZoneId.of("Pacific/Honolulu")).toLocalDate()
+        assertEquals(watchedDate, transferInstant.atZone(ZoneId.of("Pacific/Kiritimati")).toLocalDate())
+        assertEquals(LocalDate.of(2026, 11, 28), restoreDate)
+
+        val fixture = plan("810", includeSeries = true).document
+        val movieRef = fixture.data.media.single { it.mediaType == MediaType.MOVIE }.primaryRef
+        val seriesRef = fixture.data.media.single { it.mediaType == MediaType.SERIES }.primaryRef
+        val original = fixture.copy(
+            exportedAt = transferInstant,
+            data = fixture.data.copy(
+                movieProgress = listOf(BackupMovieProgress(movieRef, transferInstant, watchedDate)),
+                seriesProgress = listOf(BackupSeriesProgress(seriesRef, transferInstant, watchedDate))
+            )
+        )
+        val parsed = BackupJsonCodec.parse(BackupJsonCodec.encode(original)) as BackupParseResult.Success
+        assertEquals(original, parsed.document)
+
+        val beforeConfirmation = database.portableSnapshotDao().readSnapshot()
+        val result = BackupValidator.validate(parsed.document, restoreDate, transferInstant)
+        assertTrue(result is BackupValidationResult.Success)
+        val validatedPlan = (result as BackupValidationResult.Success).plan
+        val preview = BackupValidator.preview(validatedPlan, store.currentLibraryCount())
+        assertEquals(2, preview.mediaCount)
+        assertEquals(1, preview.movieCount)
+        assertEquals(1, preview.seriesCount)
+        assertEquals(1, preview.watchedMovieCount)
+        assertEquals(1, validatedPlan.document.data.seriesProgress.size)
+        assertEquals(beforeConfirmation, database.portableSnapshotDao().readSnapshot())
+
+        store.restore(validatedPlan)
+
+        val restored = store.readPortableData()
+        assertEquals(watchedDate, restored.movieProgress.single().watchedDate)
+        assertEquals(watchedDate, restored.seriesProgress.single().watchedDate)
+    }
+
+    @Test
     fun favoriteAndRatingChronologySurviveExportAndRestoreUnchanged() = runBlocking {
         val dated = BackupRef(MediaSource.TMDB, "700")
         val legacyFavorite = BackupRef(MediaSource.TMDB, "701")
@@ -941,5 +983,5 @@ class BackupDataStoreTest {
         return (validate(document) as BackupValidationResult.Success).plan
     }
 
-    private fun validate(document: BackupDocument) = BackupValidator.validate(document, validationDate)
+    private fun validate(document: BackupDocument) = BackupValidator.validate(document, validationDate, validationNow)
 }

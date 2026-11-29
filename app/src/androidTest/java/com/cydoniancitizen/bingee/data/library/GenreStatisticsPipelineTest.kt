@@ -115,7 +115,7 @@ class GenreStatisticsPipelineTest {
         cacheMovie("2", listOf(drama.copy(name = "Dramma")))
         val before = ranking()
         val document = (BackupJsonCodec.parse(store.createPortableBackup(now)) as BackupParseResult.Success).document
-        val plan = (BackupValidator.validate(document, today) as BackupValidationResult.Success).plan
+        val plan = (BackupValidator.validate(document, today, now) as BackupValidationResult.Success).plan
         // Export initializes portable preferences; rollback must preserve the state just before restore.
         val snapshot = database.portableSnapshotDao().readSnapshot()
         var failed = false
