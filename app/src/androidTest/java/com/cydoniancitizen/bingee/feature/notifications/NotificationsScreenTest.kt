@@ -6,7 +6,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasText
@@ -99,22 +101,32 @@ class NotificationsScreenTest {
     }
 
     @Test
-    fun noEventsEmptyStateIsDisplayed() {
+    fun noEventsEmptyStateOffersAccessibleRefresh() {
+        var state by mutableStateOf(
+            NotificationsUiState(contentState = NotificationsContentState.NoEvents, today = today)
+        )
+        val refreshes = AtomicInteger()
         composeRule.setContent {
             BingeeTheme {
                 NotificationsContent(
-                    state = NotificationsUiState(
-                        contentState = NotificationsContentState.NoEvents,
-                        today = today
-                    ),
+                    state = state,
                     onBack = {},
-                    onRefresh = {},
+                    onRefresh = {
+                        refreshes.incrementAndGet()
+                        state = state.copy(refreshState = NotificationRefreshState.Refreshing)
+                    },
                     onOpenDetails = { _, _ -> }
                 )
             }
         }
 
         composeRule.onNodeWithText(context.getString(R.string.notifications_empty_no_events)).assertIsDisplayed()
+        val label = if (context.resources.configuration.locales[0].language == "it") "Aggiorna" else "Refresh"
+        val refresh = composeRule.onNodeWithText(label)
+        refresh.assertIsDisplayed().assertHasClickAction().assertIsEnabled().performClick().assertIsNotEnabled()
+        assertEquals(1, refreshes.get())
+        composeRule.runOnIdle { state = state.copy(refreshState = NotificationRefreshState.Idle) }
+        refresh.assertIsEnabled()
     }
 
     @Test

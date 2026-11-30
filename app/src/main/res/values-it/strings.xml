@@ -19,6 +19,7 @@
     <string name="error_media_type_mismatch">Questa azione non è disponibile per questo tipo di titolo.</string>
     <string name="error_unknown">Si è verificato un errore.</string>
     <string name="action_retry">Riprova</string>
+    <string name="action_refresh">Aggiorna</string>
     <string name="action_undo">Ripristina</string>
     <string name="action_cancel">Annulla</string>
     <string name="action_dismiss">Chiudi</string>

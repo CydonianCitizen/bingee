@@ -12,6 +12,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -51,6 +52,7 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -523,14 +525,26 @@ class HomeScreenTest {
     }
 
     @Test
-    fun refreshButtonHasAccessibleLabel() {
+    fun emptyCalendarOffersAccessibleRefreshAndNotifications() {
+        var state by mutableStateOf(HomeUiState(content = HomeContentState.Empty, today = today))
+        val refreshes = AtomicInteger()
         val notificationsClicked = AtomicBoolean()
-        setHome(
-            HomeUiState(content = HomeContentState.Empty, today = today),
+        setHomeState(
+            state = { state },
+            onRefresh = {
+                refreshes.incrementAndGet()
+                state = state.copy(refresh = HomeRefreshState.Refreshing)
+            },
             onOpenNotifications = { notificationsClicked.set(true) }
         )
 
-        composeRule.onNodeWithContentDescription("Refresh release calendar").assertDoesNotExist()
+        val label = if (context.resources.configuration.locales[0].language == "it") "Aggiorna" else "Refresh"
+        val refresh = composeRule.onNodeWithText(label)
+        refresh.assertIsDisplayed().assertHasClickAction().assertIsEnabled().performClick().assertIsNotEnabled()
+        assertEquals(1, refreshes.get())
+        composeRule.runOnIdle { state = state.copy(refresh = HomeRefreshState.Idle) }
+        refresh.assertIsEnabled()
+
         composeRule.onNodeWithContentDescription(
             context.getString(R.string.notifications_title)
         ).assertIsDisplayed().performClick()

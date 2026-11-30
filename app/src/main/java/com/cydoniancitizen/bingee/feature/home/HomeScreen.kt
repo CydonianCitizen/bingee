@@ -127,6 +127,7 @@ internal fun HomeContent(
     onDismissSnackbar: () -> Unit = {}
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
+    val isRefreshing = state.refresh == HomeRefreshState.Refreshing
     var showAllReleases by rememberSaveable { mutableStateOf(false) }
     val feedback = state.snackbar
     val feedbackText = when (feedback) {
@@ -151,7 +152,7 @@ internal fun HomeContent(
     }
 
     PullToRefreshBox(
-        isRefreshing = state.refresh == HomeRefreshState.Refreshing,
+        isRefreshing = isRefreshing,
         onRefresh = onRefresh,
         modifier = modifier.fillMaxSize()
     ) {
@@ -163,20 +164,29 @@ internal fun HomeContent(
             verticalArrangement = Arrangement.Top
         ) {
             homeSectionItem(key = "title") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = stringResource(R.string.home_title),
-                        modifier = Modifier.weight(1f).semantics { heading() },
-                        style = MaterialTheme.typography.headlineMedium
-                    )
-                    IconButton(onClick = onOpenNotifications) {
-                        Icon(
-                            imageVector = Icons.Default.Notifications,
-                            contentDescription = stringResource(R.string.notifications_title)
+                Column {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = stringResource(R.string.home_title),
+                            modifier = Modifier.weight(1f).semantics { heading() },
+                            style = MaterialTheme.typography.headlineMedium
                         )
+                        IconButton(onClick = onOpenNotifications) {
+                            Icon(
+                                imageVector = Icons.Default.Notifications,
+                                contentDescription = stringResource(R.string.notifications_title)
+                            )
+                        }
+                    }
+                    TextButton(
+                        onClick = onRefresh,
+                        enabled = !isRefreshing,
+                        modifier = Modifier.align(Alignment.End)
+                    ) {
+                        Text(stringResource(R.string.action_refresh))
                     }
                 }
             }

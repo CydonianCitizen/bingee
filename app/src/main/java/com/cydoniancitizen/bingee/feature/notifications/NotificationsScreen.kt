@@ -29,6 +29,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -103,15 +104,25 @@ internal fun NotificationsContent(
     modifier: Modifier = Modifier,
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() }
 ) {
+    val isRefreshing = state.refreshState == NotificationRefreshState.Refreshing
     Scaffold(
         modifier = modifier.fillMaxSize(),
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            NotificationsTopBar(onBack = onBack)
+            Column(Modifier.padding(horizontal = BingeeDimensions.screenPadding)) {
+                NotificationsTopBar(onBack = onBack)
+                TextButton(
+                    onClick = onRefresh,
+                    enabled = !isRefreshing,
+                    modifier = Modifier.align(Alignment.End)
+                ) {
+                    Text(stringResource(R.string.action_refresh))
+                }
+            }
         }
     ) { innerPadding ->
         PullToRefreshBox(
-            isRefreshing = state.refreshState == NotificationRefreshState.Refreshing,
+            isRefreshing = isRefreshing,
             onRefresh = onRefresh,
             modifier = Modifier
                 .fillMaxSize()
@@ -187,7 +198,7 @@ internal fun NotificationsContent(
                             )
                             Button(
                                 onClick = onRefresh,
-                                enabled = state.refreshState != NotificationRefreshState.Refreshing
+                                enabled = !isRefreshing
                             ) {
                                 Text(stringResource(R.string.action_retry))
                             }
@@ -204,7 +215,7 @@ private fun NotificationsTopBar(onBack: () -> Unit, modifier: Modifier = Modifie
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = BingeeDimensions.screenPadding, vertical = BingeeDimensions.elementSpacing),
+            .padding(vertical = BingeeDimensions.elementSpacing),
         verticalAlignment = Alignment.CenterVertically
     ) {
         IconButton(onClick = onBack) {
