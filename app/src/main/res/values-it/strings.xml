@@ -482,7 +482,22 @@
     <string name="backup_operation_in_progress">Operazione backup in corso</string>
     <string name="backup_success">Operazione backup completata.</string>
     <string name="backup_replace_title">Sostituire dati locali?</string>
-    <string name="backup_preview_counts">In arrivo: %1$d titoli (%2$d film, %3$d serie).</string>
+    <string name="backup_preview_counts">In arrivo: %1$s (%2$s, %3$s).</string>
+    <plurals name="backup_preview_title_count">
+        <item quantity="one">%1$d titolo</item>
+        <item quantity="many">%1$d titoli</item>
+        <item quantity="other">%1$d titoli</item>
+    </plurals>
+    <plurals name="backup_preview_movie_count">
+        <item quantity="one">%1$d film</item>
+        <item quantity="many">%1$d film</item>
+        <item quantity="other">%1$d film</item>
+    </plurals>
+    <plurals name="backup_preview_series_count">
+        <item quantity="one">%1$d serie</item>
+        <item quantity="many">%1$d serie</item>
+        <item quantity="other">%1$d serie</item>
+    </plurals>
     <string name="backup_preview_personal_counts">Libreria %1$d · film visti %2$d · episodi visti %3$d · voti %4$d.</string>
     <string name="backup_preview_current_library">Voci attuali della Libreria da sostituire: %1$d.</string>
     <string name="backup_replace_warning">La modalità sostituzione cancella appartenenza corrente alla Libreria, progressi, voti, scelte notifiche portabili, dettagli in cache, stato aggiornamento calendario, eventi di uscita e cronologia consegna notifiche.</string>

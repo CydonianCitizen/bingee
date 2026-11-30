@@ -356,7 +356,19 @@
     <string name="backup_operation_in_progress">Backup operation in progress</string>
     <string name="backup_success">Backup operation completed.</string>
     <string name="backup_replace_title">Replace local data?</string>
-    <string name="backup_preview_counts">Incoming: %1$d titles (%2$d movies, %3$d series).</string>
+    <string name="backup_preview_counts">Incoming: %1$s (%2$s, %3$s).</string>
+    <plurals name="backup_preview_title_count">
+        <item quantity="one">%1$d title</item>
+        <item quantity="other">%1$d titles</item>
+    </plurals>
+    <plurals name="backup_preview_movie_count">
+        <item quantity="one">%1$d movie</item>
+        <item quantity="other">%1$d movies</item>
+    </plurals>
+    <plurals name="backup_preview_series_count">
+        <item quantity="one">%1$d series</item>
+        <item quantity="other">%1$d series</item>
+    </plurals>
     <string name="backup_preview_personal_counts">Library %1$d · watched movies %2$d · watched episodes %3$d · ratings %4$d.</string>
     <string name="backup_preview_current_library">Current Library entries to replace: %1$d.</string>
     <string name="backup_replace_warning">Replace mode clears current Library membership, progress, ratings, portable notification choices, cached details, calendar refresh state, release events, and notification delivery history.</string>

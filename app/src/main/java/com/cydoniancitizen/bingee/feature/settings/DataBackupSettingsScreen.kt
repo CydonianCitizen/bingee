@@ -17,6 +17,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
@@ -105,9 +106,21 @@ internal fun DataBackupSettingsContent(
                     Text(
                         stringResource(
                             R.string.backup_preview_counts,
-                            preview.mediaCount,
-                            preview.movieCount,
-                            preview.seriesCount
+                            pluralStringResource(
+                                R.plurals.backup_preview_title_count,
+                                preview.mediaCount,
+                                preview.mediaCount
+                            ),
+                            pluralStringResource(
+                                R.plurals.backup_preview_movie_count,
+                                preview.movieCount,
+                                preview.movieCount
+                            ),
+                            pluralStringResource(
+                                R.plurals.backup_preview_series_count,
+                                preview.seriesCount,
+                                preview.seriesCount
+                            )
                         )
                     )
                     Text(
