@@ -6,6 +6,17 @@ Exports use compact UTF-8 JSON without indentation. This changes formatting only
 values, escaping and the v3 schema stay the same. Import accepts both compact and indented backups;
 the existing 50 MiB UTF-8 limit applies to the actual encoded bytes.
 
+## Optional image URLs
+
+The optional `posterUrl` fields on media and seasons and the optional `stillUrl` field on episodes
+use the same policy in v1, v2, and v3. For a URL within the existing per-field 2,048-character
+validation limit, restore retains a value only when it exactly matches
+`https://image.tmdb.org/t/p/<size>/<file>`, where `<size>` is `w300`, `w342`, `w500`, or `w780`
+and `<file>` has a `.jpg`, `.jpeg`, `.png`, or `.webp` extension. The file name uses only letters,
+digits, periods, underscores, and hyphens. The extension check is case-insensitive. An absent or
+unsupported image URL is restored as `null`. Unsupported image metadata does not invalidate the
+backup or change its other records. A URL above the existing limit remains a validation error.
+
 ## TMDB ID canonicalization
 
 TMDB references in v1, v2, and v3 backups accept positive ASCII decimal IDs with leading zeros. Restore

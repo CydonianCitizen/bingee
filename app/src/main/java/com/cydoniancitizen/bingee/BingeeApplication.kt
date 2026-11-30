@@ -6,12 +6,16 @@ import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
+import coil3.intercept.Interceptor
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.ErrorResult
 import com.cydoniancitizen.bingee.app.StartupWorkCoordinator
 import com.cydoniancitizen.bingee.data.importexport.BackupShareFileStore
 import com.cydoniancitizen.bingee.data.imports.tvtime.AndroidTvTimeZipGateway
+import com.cydoniancitizen.bingee.data.tmdb.TmdbImageUrlResolver
 import com.cydoniancitizen.bingee.feature.widget.BingeeWidgetUpdater
 import dagger.hilt.android.HiltAndroidApp
+import java.io.IOException
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -68,8 +72,27 @@ class BingeeApplication :
         super.onTerminate()
     }
 
-    override fun newImageLoader(context: Context): ImageLoader = ImageLoader.Builder(context)
-        .components {
-            add(OkHttpNetworkFetcherFactory(callFactory = okHttpClient))
-        }.build()
+    override fun newImageLoader(context: Context): ImageLoader {
+        val imageClient = okHttpClient.newBuilder()
+            .followRedirects(false)
+            .build()
+        return ImageLoader.Builder(context)
+            .components {
+                add(
+                    Interceptor { chain ->
+                        val data = chain.request.data
+                        if (data is String && TmdbImageUrlResolver.canonicalUrlOrNull(data) == null) {
+                            ErrorResult(
+                                image = chain.request.error(),
+                                request = chain.request,
+                                throwable = IOException("Unsupported image URL")
+                            )
+                        } else {
+                            chain.proceed()
+                        }
+                    }
+                )
+                add(OkHttpNetworkFetcherFactory(callFactory = imageClient))
+            }.build()
+    }
 }

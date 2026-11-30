@@ -23,6 +23,7 @@ import com.cydoniancitizen.bingee.data.settings.DataStoreReleaseNotificationPref
 import com.cydoniancitizen.bingee.data.settings.PortableUserPreferencesStore
 import com.cydoniancitizen.bingee.data.settings.ProfileDisplayModes
 import com.cydoniancitizen.bingee.data.settings.ProfileViewMode
+import com.cydoniancitizen.bingee.data.tmdb.TmdbImageUrlResolver
 import java.time.Instant
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -276,7 +277,7 @@ internal class BackupDataStore @Inject constructor(
                             title = media.title,
                             originalTitle = media.originalTitle,
                             overview = media.overview,
-                            posterUrl = media.posterUrl,
+                            posterUrl = TmdbImageUrlResolver.canonicalUrlOrNull(media.posterUrl),
                             releaseDate = media.releaseDate,
                             createdAt = exportedAt,
                             metadataUpdatedAt = exportedAt,
@@ -320,7 +321,7 @@ internal class BackupDataStore @Inject constructor(
                             seasonNumber = season.seasonNumber,
                             name = season.name,
                             overview = season.overview,
-                            posterUrl = season.posterUrl,
+                            posterUrl = TmdbImageUrlResolver.canonicalUrlOrNull(season.posterUrl),
                             airDate = season.airDate,
                             episodeCount = season.episodeCount,
                             metadataUpdatedAt = exportedAt,
@@ -344,7 +345,7 @@ internal class BackupDataStore @Inject constructor(
                             overview = episode.overview,
                             airDate = episode.airDate,
                             runtimeMinutes = episode.runtimeMinutes,
-                            stillUrl = episode.stillUrl,
+                            stillUrl = TmdbImageUrlResolver.canonicalUrlOrNull(episode.stillUrl),
                             metadataUpdatedAt = exportedAt
                         )
                     )

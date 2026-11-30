@@ -434,6 +434,71 @@ class BackupDataStoreTest {
     }
 
     @Test
+    fun restoreKeepsCanonicalImageUrlsAndDropsUnsupportedMetadata() = runBlocking {
+        val original = roundTripPlan().document
+        val expectedMediaPoster = "https://image.tmdb.org/t/p/w342/portable-poster.jpg"
+        val expectedSeasonPoster = "https://image.tmdb.org/t/p/w500/portable-season.jpg"
+        val expectedEpisodeStill = "https://image.tmdb.org/t/p/w300/portable-still.jpg"
+
+        for (version in 1..3) {
+            val document = original.copy(
+                schemaVersion = version,
+                data = original.data.copy(
+                    media = original.data.media.map { media ->
+                        when (media.primaryRef.externalId) {
+                            "550" -> media.copy(posterUrl = expectedMediaPoster)
+                            "1399" -> media.copy(posterUrl = "https://example.invalid/series.jpg")
+                            else -> media
+                        }
+                    },
+                    seasons = original.data.seasons.map { season ->
+                        when (season.externalRef.externalId) {
+                            "10001" -> season.copy(posterUrl = expectedSeasonPoster)
+                            "10002" -> season.copy(posterUrl = "https://example.invalid/season.jpg")
+                            else -> season
+                        }
+                    },
+                    episodes = original.data.episodes.map { episode ->
+                        when (episode.externalRef.externalId) {
+                            "20001" -> episode.copy(stillUrl = expectedEpisodeStill)
+                            "20002" -> episode.copy(stillUrl = "https://example.invalid/episode.jpg")
+                            else -> episode
+                        }
+                    }
+                )
+            )
+            val decoded = exportedDocument(BackupJsonCodec.encode(document))
+            val validation = validate(decoded)
+            assertTrue("schema v$version should validate", validation is BackupValidationResult.Success)
+            store.restore((validation as BackupValidationResult.Success).plan)
+
+            val expected = decoded.data
+            val restored = store.readPortableData()
+            val mediaByRef = restored.media.associateBy { it.primaryRef.externalId }
+            val seasonsByRef = restored.seasons.associateBy { it.externalRef.externalId }
+            val episodesByRef = restored.episodes.associateBy { it.externalRef.externalId }
+            assertEquals(expectedMediaPoster, mediaByRef.getValue("550").posterUrl)
+            assertNull(mediaByRef.getValue("1399").posterUrl)
+            assertEquals(expectedSeasonPoster, seasonsByRef.getValue("10001").posterUrl)
+            assertNull(seasonsByRef.getValue("10002").posterUrl)
+            assertEquals(expectedEpisodeStill, episodesByRef.getValue("20001").stillUrl)
+            assertNull(episodesByRef.getValue("20002").stillUrl)
+
+            assertEquals(
+                expected.library.map { it.mediaRef to it.addedAt }.toSet(),
+                restored.library.map { it.mediaRef to it.addedAt }.toSet()
+            )
+            assertEquals(expected.movieProgress, restored.movieProgress)
+            assertEquals(expected.seriesProgress, restored.seriesProgress)
+            assertEquals(expected.episodeProgress, restored.episodeProgress)
+            assertEquals(
+                expected.ratings.map { listOf(it.mediaRef, it.rating, it.ratedAt, it.updatedAt) }.toSet(),
+                restored.ratings.map { listOf(it.mediaRef, it.rating, it.ratedAt, it.updatedAt) }.toSet()
+            )
+        }
+    }
+
+    @Test
     fun restoreRollsBackAtEveryInsertionStage() = runBlocking {
         store.restore(plan("900", includeSeries = true))
         val before = database.portableSnapshotDao().readSnapshot()

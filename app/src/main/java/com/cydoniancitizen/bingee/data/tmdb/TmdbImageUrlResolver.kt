@@ -7,6 +7,7 @@ internal object TmdbImageUrlResolver {
     private const val DETAIL_BACKDROP_SIZE = "w780"
     private const val EPISODE_STILL_SIZE = "w300"
     private val supportedPath = Regex("/[A-Za-z0-9._-]+\\.(?:jpg|jpeg|png|webp)", RegexOption.IGNORE_CASE)
+    private val supportedSizes = setOf(LIST_POSTER_SIZE, DETAIL_POSTER_SIZE, DETAIL_BACKDROP_SIZE, EPISODE_STILL_SIZE)
 
     fun listPoster(path: String?): String? = resolve(path, LIST_POSTER_SIZE)
 
@@ -15,6 +16,13 @@ internal object TmdbImageUrlResolver {
     fun detailBackdrop(path: String?): String? = resolve(path, DETAIL_BACKDROP_SIZE)
 
     fun episodeStill(path: String?): String? = resolve(path, EPISODE_STILL_SIZE)
+
+    fun canonicalUrlOrNull(url: String?): String? {
+        val candidate = url ?: return null
+        val size = supportedSizes.firstOrNull { candidate.startsWith("$BASE_URL$it/") } ?: return null
+        val path = candidate.removePrefix("$BASE_URL$size")
+        return candidate.takeIf { supportedPath.matches(path) }
+    }
 
     private fun resolve(path: String?, size: String): String? {
         val normalized = path?.trim()?.takeIf(supportedPath::matches) ?: return null
